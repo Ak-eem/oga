@@ -37,6 +37,12 @@ const ANTIBAN_CONFIG = {
   warmupDays: 0,                   // no warm-up ramp (established numbers)
   autoPauseAt: 'critical',         // only pause sends if risk hits critical
   logging: false,
+  // baileys-antiban keys identical-message detection on
+  // content?.text || content?.caption || content?.image?.caption || '' —
+  // caption-less media (audio/.play, stickers, reactions) all hash to '' and
+  // would block after 3 sends/hour at the default. Raise the identical limit
+  // above maxPerHour (180) so the hourly cap is the binding limit for media.
+  maxIdenticalMessages: 200,
 };
 const ANTIBAN_WRAP_OPTS = {
   autoRespondToIncoming: false,    // never auto-reply to anyone
