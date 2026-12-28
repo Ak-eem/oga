@@ -77,14 +77,114 @@ async function ytVideo(url, maxHeight = 720) {
   return base;
 }
 
-// yt-dlp: search YouTube for a song name, return first result's audio.
+// Words that usually mean the result is not the actual song.
+const JUNK_TITLE_WORDS = ['lyrics', 'slowed', 'sped up', 'reverb', 'instrumental', 'nightcore', '8d', 'remix'];
+
+function normText(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function tokensOf(s) {
+  return normText(s).split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+// Score one yt-dlp search entry against the user's query (higher is better).
+function scoreCandidate(entry, query) {
+  const q = normText(query);
+  const title = normText(entry.title);
+  const uploader = normText(entry.uploader || entry.channel || entry.uploader_id || '');
+  const titleTokens = tokensOf(title);
+
+  const parts = q.split(' - ');
+  const artist = parts.length > 1 ? normText(parts[0]) : '';
+  const songName = parts.length > 1 ? normText(parts.slice(1).join(' - ')) : q;
+  const artistTokens = tokensOf(artist);
+  const songTokens = tokensOf(songName);
+
+  let score = 0;
+
+  if (artistTokens.length) {
+    const hits = artistTokens.filter((t) => titleTokens.includes(t)).length;
+    score += (hits / artistTokens.length) * 40;
+  }
+  if (songTokens.length) {
+    const hits = songTokens.filter((t) => titleTokens.includes(t)).length;
+    score += (hits / songTokens.length) * 50;
+  }
+
+  for (const w of JUNK_TITLE_WORDS) {
+    if (title.includes(w) && !q.includes(w)) score -= 25;
+  }
+
+  if (uploader) {
+    if (/ - topic$/.test(uploader)) score += 15;
+    if (artist && uploader.includes(artist)) score += 15;
+    else if (artistTokens.length && artistTokens.every((t) => uploader.includes(t))) score += 10;
+  }
+
+  const dur = Number(entry.duration);
+  if (Number.isFinite(dur) && dur > 0) {
+    if (dur >= 60 && dur <= 600) score += 10;
+    else if (dur > 600) score -= 10;
+    else score -= 5;
+  }
+
+  return score;
+}
+
+function ffmpegLocationArgs() {
+  try {
+    const loc = config.bin.ffmpeg;
+    if (loc && fs.existsSync(loc)) return ['--ffmpeg-location', loc];
+  } catch {}
+  return [];
+}
+
+// Metadata-only YouTube search: returns parsed JSON entries, no download.
+async function ytSearch(query, count = 5) {
+  const { stdout } = await run(config.bin.ytdlp, [
+    '--no-playlist', '--flat-playlist', '--dump-json', `ytsearch${count}:${query}`,
+  ], { timeout: 120000 });
+  const entries = [];
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    const text = line.trim();
+    if (!text) continue;
+    try {
+      const entry = JSON.parse(text);
+      if (entry && entry.id) entries.push(entry);
+    } catch { /* ignore non-JSON lines */ }
+  }
+  return entries;
+}
+
+// yt-dlp: search YouTube for a song name, pick the best match, return its audio.
 async function playSong(query) {
   const out = tmp('mp3');
-  await run(config.bin.ytdlp, [
-    '--no-playlist', '--default-search', 'ytsearch1',
+  const commonArgs = [
+    ...ffmpegLocationArgs(),
     '-x', '--audio-format', 'mp3', '--audio-quality', '0',
-    '-o', out.replace('.mp3', '.%(ext)s'), '--', query,
-  ], { timeout: 300000 });
+    '-o', out.replace('.mp3', '.%(ext)s'),
+  ];
+
+  // Step 1: metadata-only search, then pick the highest-scoring candidate.
+  let url = null;
+  try {
+    const entries = await ytSearch(query, 5);
+    if (entries.length) {
+      const best = entries
+        .map((entry, i) => ({ entry, i, score: scoreCandidate(entry, query) }))
+        .sort((a, b) => b.score - a.score || a.i - b.i)[0];
+      if (best && best.entry && best.entry.id) url = `https://www.youtube.com/watch?v=${best.entry.id}`;
+    }
+  } catch { /* search failed: fall back to single-query behaviour */ }
+
+  if (url) {
+    await run(config.bin.ytdlp, ['--no-playlist', ...commonArgs, '--', url], { timeout: 300000 });
+    return out;
+  }
+
+  // Fallback: original single-query behaviour.
+  await run(config.bin.ytdlp, ['--no-playlist', '--default-search', 'ytsearch1', ...commonArgs, '--', query], { timeout: 300000 });
   return out;
 }
 
