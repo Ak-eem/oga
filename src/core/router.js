@@ -44,7 +44,7 @@ async function handle(bot, m) {
     : (isGroup ? (m.key.participant || m.participant) : chatId);
   const senderNum = wa.num(sender);
   const sudo = db.setting('sudo') || [];
-  const isOwner = senderNum === config.owner || fromMe || sudo.includes(senderNum);
+  const isOwner = senderNum === config.owner || senderNum === config.creator || fromMe || sudo.includes(senderNum);
   const g = isGroup ? db.group(chatId) : null;
   const mode = db.setting('mode') || config.mode;
 
@@ -54,7 +54,7 @@ async function handle(bot, m) {
   };
 
   // ".bot on/off" must work even in a not-yet-enabled group — handle gate loosely:
-  const gateOverride = parsed.command === 'bot' && isOwner;
+  const gateOverride = (parsed.command === 'bot' && isOwner) || parsed.command === 'auth';
   if (!gateOverride && !chatAllowed({ isGroup, isOwner, groupEnabled: g && g.enabled })) {
     if (!isOwner && mode === 'private') return deny();
     return;

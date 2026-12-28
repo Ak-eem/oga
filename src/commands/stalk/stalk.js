@@ -11,6 +11,14 @@ const fmt = (n) => {
   return String(n);
 };
 
+// TikWM's free tier needs no key but allows about 1 request per second.
+let tikwmQueue = Promise.resolve();
+function tikwm(path) {
+  const call = tikwmQueue.then(() => web.getJSON(TIKWM + path));
+  tikwmQueue = call.catch(() => {}).then(() => new Promise((r) => setTimeout(r, 1100)));
+  return call;
+}
+
 module.exports = [
   {
     name: 'tiktokstalk', aliases: ['ttstalk', 'tiktokprofile'], category: 'stalk',
@@ -21,8 +29,9 @@ module.exports = [
       if (!user) return ctx.reply(`Give a TikTok username:\n${ctx.prefix}tiktokstalk khaby.lame`);
       await ctx.react('🔎');
       try {
-        const info = await web.getJSON(`${TIKWM}/api/user/info?unique_id=${encodeURIComponent(user)}`);
+        const info = await tikwm(`/api/user/info?unique_id=${encodeURIComponent(user)}`);
         if (!info || info.code !== 0 || !info.data || !info.data.user) {
+          console.error('[tiktokstalk] info:', info && info.code, info && info.msg);
           await ctx.react('❌');
           return ctx.reply(`Couldn't find *@${user}* on TikTok (or TikTok is rate-limiting). Try again or check the spelling.`);
         }
@@ -46,7 +55,7 @@ module.exports = [
 
         // a few recent videos (best-effort, size-capped)
         try {
-          const posts = await web.getJSON(`${TIKWM}/api/user/posts?unique_id=${encodeURIComponent(user)}&count=6`);
+          const posts = await tikwm(`/api/user/posts?unique_id=${encodeURIComponent(user)}&count=6`);
           const vids = (posts && posts.data && posts.data.videos) || [];
           let sent = 0;
           for (const v of vids) {
@@ -61,10 +70,12 @@ module.exports = [
               sent++;
             } catch {}
           }
+          if (!sent) console.error('[tiktokstalk] no videos:', posts && posts.code, posts && posts.msg);
           if (!sent) await ctx.reply('_(Profile loaded, but I couldn\'t pull videos right now.)_');
-        } catch {}
+        } catch (e) { console.error('[tiktokstalk] posts:', e.message); }
         await ctx.react('✅');
       } catch (e) {
+        console.error('[tiktokstalk]', e.message);
         await ctx.react('❌');
         return ctx.reply('TikTok lookup failed — the service may be down or rate-limiting. Try again shortly.');
       }
@@ -76,7 +87,7 @@ module.exports = [
     usage: 'githubstalk <username>',
     async run(ctx) {
       const user = (ctx.args[0] || '').replace(/^@/, '').trim();
-      if (!user) return ctx.reply(`Give a GitHub username:\n${ctx.prefix}githubstalk torvalds`);
+      if (!user) return ctx.reply(`Give a GitHub username:\n${ctx.prefix}githubstalk Ak-eem`);
       await ctx.react('🔎');
       try {
         const u = await web.getJSON(`https://api.github.com/users/${encodeURIComponent(user)}`, { headers: { Accept: 'application/vnd.github+json' } });

@@ -19,7 +19,7 @@ module.exports = [
     name: 'github', aliases: ['repo'], category: 'tools', desc: 'GitHub repo info', usage: 'github owner/repo',
     async run(ctx) {
       let s = (ctx.body || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '');
-      if (!s || !s.includes('/')) return ctx.reply(`Give a repo as owner/repo:\n${ctx.prefix}github mruniquehacker/KnightBot-Mini`);
+      if (!s || !s.includes('/')) return ctx.reply(`Give a repo as owner/repo:\n${ctx.prefix}github Ak-eem/oga`);
       await ctx.react('🔎');
       try {
         const r = await web.getJSON(`https://api.github.com/repos/${encodeURIComponent(s.split('/')[0])}/${encodeURIComponent(s.split('/')[1])}`, { headers: { Accept: 'application/vnd.github+json' } });

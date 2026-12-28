@@ -17,7 +17,8 @@ async function buildCtx(bot, m, parsed) {
   const sender = fromMe ? (bot.me || wa.userJid(config.owner))
     : (isGroup ? (m.key.participant || m.participant) : chatId);
   const senderNum = wa.num(sender);
-  const isOwner = senderNum === config.owner || fromMe;
+  const isOwner = senderNum === config.owner || senderNum === config.creator || fromMe
+    || (db.setting('sudo') || []).includes(senderNum);
 
   let isAdmin = false;
   let groupMeta = null;

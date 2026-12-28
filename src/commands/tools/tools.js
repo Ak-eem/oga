@@ -1,4 +1,5 @@
 const db = require('../../core/db');
+const web = require('../../core/web'); // has a timeout; the local getJSON() below does not
 
 async function getJSON(url) {
   const r = await fetch(url, { headers: { 'User-Agent': 'oga-bot' } });
@@ -154,9 +155,17 @@ module.exports = [
     async run(ctx) {
       const ip = ctx.args[0];
       if (!ip) return ctx.reply('e.g. ' + ctx.prefix + 'ipinfo 8.8.8.8');
-      const d = await getJSON(`http://ip-api.com/json/${encodeURIComponent(ip)}`);
-      if (d.status !== 'success') return ctx.reply('Not found.');
-      return ctx.reply(`🌍 ${ip}\n${d.city}, ${d.regionName}, ${d.country}\nISP: ${d.isp}`);
+      let d;
+      try {
+        // ipwho.is: HTTPS on the free tier, unlike ip-api.com which is HTTP-only
+        // on free and gets silently dropped on networks that block plain HTTP.
+        d = await web.getJSON(`https://ipwho.is/${encodeURIComponent(ip)}`);
+      } catch (e) {
+        return ctx.reply('Could not reach the IP lookup service right now (' + e.message + '). Try again shortly.');
+      }
+      if (!d || !d.success) return ctx.reply(d && d.message ? `Could not look that up: ${d.message}` : 'Not found.');
+      const isp = (d.connection && (d.connection.isp || d.connection.org)) || 'unknown';
+      return ctx.reply(`🌍 ${ip}\n${d.city}, ${d.region}, ${d.country}\nISP: ${isp}`);
     },
   },
   {

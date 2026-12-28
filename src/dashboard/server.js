@@ -79,6 +79,13 @@ function startDashboard(manager, port = 4545) {
 
   const server = http.createServer(async (req, res) => {
     try {
+      // Only serve the local dashboard page itself: blocks other websites from
+      // calling this API through your browser (CSRF / DNS rebinding).
+      const hosts = [`localhost:${port}`, `127.0.0.1:${port}`];
+      const origin = req.headers.origin;
+      if (!hosts.includes(req.headers.host) || (origin && !hosts.some((h) => origin === `http://${h}`))) {
+        res.writeHead(403); return res.end('forbidden');
+      }
       const url = new URL(req.url, 'http://x');
       const q = url.searchParams;
 

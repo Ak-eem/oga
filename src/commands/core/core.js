@@ -54,13 +54,13 @@ module.exports = [
         `┃ ${greetWord()}, *${who}* 👋\n` +
         `┃ _${config.tagline}_\n` +
         `┃\n` +
-        `┃ 📦 Commands : *${reg.commands.size}*\n` +
+        `┃ 📦 Commands : *${[...reg.commands.values()].filter((c) => !c.hidden).length}*\n` +
         `┃ ⏱️ Uptime   : *${uptime()}*\n` +
         `┃ 🔑 Prefix   : *${p}*\n` +
         `╰━━━━━━━━━━━━━━━⬣\n`;
 
       for (const cat of cats) {
-        const cmds = reg.byCategory[cat].slice().sort((a, b) => a.name.localeCompare(b.name));
+        const cmds = reg.byCategory[cat].filter((c) => !c.hidden).slice().sort((a, b) => a.name.localeCompare(b.name));
         out += `\n╭─〔 *${CATEGORY_TITLES[cat] || cat}* 〕─ _(${cmds.length})_\n`;
         out += cmds.map((c) => `┃ ◍ ${p}${c.name}`).join('\n');
         out += `\n╰───────────────⬣\n`;

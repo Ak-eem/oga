@@ -234,6 +234,10 @@ class Bot {
       this._reconnects = 0;
       this.me = this.sock.user && this.sock.user.id
         ? jidNormalizedUser(this.sock.user.id) : null;
+      // The account that actually got linked is always the real owner, no
+      // matter what .env says — this stops a stale/shared .env from naming
+      // someone who isn't linked to THIS bot as its owner.
+      if (this.me) config.owner = this.me.split('@')[0].split(':')[0];
       console.log(`[${this.id}] ready as ${this.me}`);
       if (this.ghost) this._applyGhost();
       if (this.onReady) this.onReady(this);
@@ -302,11 +306,12 @@ class Bot {
   }
 
   sendText(chatId, text, quoted = null) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       queue.enqueue(async () => {
         await this._maybePresence(chatId, false);
-        const r = await this.sock.sendMessage(chatId, { text: String(text) }, quoted ? { quoted } : {});
-        resolve(r);
+        try {
+          resolve(await this.sock.sendMessage(chatId, { text: String(text) }, quoted ? { quoted } : {}));
+        } catch (e) { reject(e); throw e; }
       });
     });
   }
@@ -314,7 +319,7 @@ class Bot {
   // media: { buffer, mimetype, filename? }. opts: { caption, sendMediaAsSticker,
   // sendAudioAsVoice, gif }. Builds the right Baileys content from the mimetype.
   sendMedia(chatId, media, opts = {}, quoted = null) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       queue.enqueue(async () => {
         const buf = media.buffer || (media.data ? Buffer.from(media.data, 'base64') : null);
         const mt = media.mimetype || '';
@@ -334,8 +339,9 @@ class Bot {
         } else {
           content = { document: buf, mimetype: mt || 'application/octet-stream', fileName: media.filename || 'file', caption: opts.caption };
         }
-        const r = await this.sock.sendMessage(chatId, content, quoted ? { quoted } : {});
-        resolve(r);
+        try {
+          resolve(await this.sock.sendMessage(chatId, content, quoted ? { quoted } : {}));
+        } catch (e) { reject(e); throw e; }
       });
     });
   }
