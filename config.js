@@ -1,0 +1,73 @@
+// Oga bot configuration. Plain values you can safely change.
+// Secrets (owner number, Telegram token) live in .env, not here.
+
+// Tiny .env loader (no dependency). Reads KEY=VALUE lines from .env if present.
+const fs = require('fs');
+const path = require('path');
+(function loadEnv() {
+  try {
+    const p = path.join(__dirname, '.env');
+    if (!fs.existsSync(p)) return;
+    for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([\w.-]+)\s*=\s*(.*)\s*$/);
+      if (!m || line.trim().startsWith('#')) continue;
+      let v = m[2];
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      if (process.env[m[1]] === undefined) process.env[m[1]] = v;
+    }
+  } catch {}
+})();
+
+module.exports = {
+  // Shown in the menu and some replies. Rename freely.
+  name: 'Oga',
+  tagline: 'Oga don land.',
+
+  // Command prefix. "." means commands look like .menu .ping .sticker
+  prefix: '.',
+
+  // Owner number from .env (digits only, with country code).
+  owner: (process.env.OWNER_NUMBER || '').replace(/\D/g, ''),
+
+  // Who the bot answers.
+  //  'allowlist' = owner anywhere + only groups switched on with ".bot on" (recommended for a main number)
+  //  'open'      = anyone, any chat
+  //  'private'   = only the owner
+  mode: 'open',
+
+  // Rate limits (anti-ban). Milliseconds.
+  send: {
+    minGap: 300,         // small serialization pause (baileys-antiban adds the main anti-ban jitter)
+    maxGap: 800,         // kept low so replies aren't double-delayed
+    userCooldown: 2500,  // one person can't trigger commands faster than this
+    groupCooldown: 1200, // per-group floor
+  },
+
+  // Media limits.
+  media: {
+    maxBytes: 60 * 1024 * 1024, // ~60 MB cap on downloads/outputs
+    tmpDir: require('path').join(__dirname, 'media', 'tmp'),
+  },
+
+  // Tool paths found on this machine (override in .env if they move).
+  // Baileys needs no browser — only ffmpeg/yt-dlp for media commands.
+  bin: {
+    ffmpeg: process.env.FFMPEG_PATH || 'C:/ffmpeg/bin/ffmpeg.exe',
+    ytdlp: process.env.YTDLP_PATH || 'C:/Python314/Scripts/yt-dlp.exe',
+  },
+
+  // Optional AI for the fun commands (roast/pickup/truth/dare/wyr/riddle).
+  // Leave apiKey empty to keep using the built-in static lines. Groq-compatible
+  // by default: get a free key at https://console.groq.com/keys.
+  ai: {
+    apiKey: process.env.GROQ_API_KEY || '',
+    model: process.env.AI_MODEL || 'llama-3.1-8b-instant',
+    baseUrl: process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1',
+  },
+
+  // Ghost mode default: no blue ticks, no typing, no "online" presence.
+  ghost: true,
+
+  // Local dashboard port (http://localhost:<port>).
+  dashboardPort: 4545,
+};

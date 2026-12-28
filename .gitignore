@@ -1,0 +1,11 @@
+node_modules/
+auth/
+.wwebjs_auth/
+.wwebjs_cache/
+.env
+qr.png
+qr-*.png
+media/tmp/
+media/store/
+data/
+*.log
