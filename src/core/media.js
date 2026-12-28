@@ -107,13 +107,127 @@ async function ytVideo(url, maxHeight = 720) {
 }
 
 // yt-dlp: search YouTube for a song name, return first result's audio.
+// playSong API fallback: used when yt-dlp/ffmpeg cannot run (low-RAM hosts).
+const PLAY_API_TIMEOUT_MS = 120000;
+const PLAY_API_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const PLAY_API_DEFAULT_BASE = 'https://knightbotapi.stream';
+const PLAY_API_DEFAULT_KEY = 'knight';
+
+async function playFetch(url, headers = {}) {
+  const res = await fetch(url, {
+    redirect: 'follow',
+    headers: { 'User-Agent': PLAY_API_UA, ...headers },
+    signal: AbortSignal.timeout(PLAY_API_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res;
+}
+
+async function playFetchJson(url) {
+  const res = await playFetch(url, { Accept: 'application/json' });
+  return res.json();
+}
+
+function isAudioBuffer(buf) {
+  if (!buf || buf.length < 12) return false;
+  const head = buf.subarray(0, 12);
+  const tag = head.subarray(0, 4).toString('latin1');
+  return head.includes('ftyp') || tag.startsWith('ID3') || tag === 'OggS' || tag === 'RIFF'
+    || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0)
+    || head.readUInt32BE(0) === 0x1a45dfa3;
+}
+
+function pickAudioUrl(data) {
+  if (data && data.success === false) throw new Error(data.message || 'api error');
+  const r = (data && (data.result || data.data)) || data || {};
+  const url = r.download || r.dl_url || r.dl || r.downloadUrl || r.download_url || r.audio || r.mp3 || r.url;
+  if (typeof url !== 'string' || !/^https?:\/\//.test(url)) throw new Error('no audio url in response');
+  if (/googlevideo\.com|youtube\.com\/videoplayback/.test(url)) throw new Error('ip-locked url');
+  return url;
+}
+
+async function searchYouTubeUrl(query) {
+  const res = await playFetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, {
+    Accept: 'text/html', 'Accept-Language': 'en-US,en;q=0.9',
+  });
+  const html = await res.text();
+  const m = html.match(/"videoId":"([A-Za-z0-9_-]{11})"/);
+  if (!m) throw new Error('youtube search returned no results');
+  return `https://www.youtube.com/watch?v=${m[1]}`;
+}
+
+async function playViaApi(query) {
+  const cfg = (config && config.ytdlp) || {};
+  const base = cfg.apiUrl || PLAY_API_DEFAULT_BASE;
+  const key = cfg.apiKey || PLAY_API_DEFAULT_KEY;
+  const q = String(query || '').trim();
+  if (!q) throw new Error('empty query');
+  const errors = [];
+  const attempt = async (name, fn) => {
+    try {
+      return await fn();
+    } catch (err) {
+      errors.push(`${name}: ${err.message}`);
+      return null;
+    }
+  };
+  const download = async (audioUrl, headers = {}) => {
+    const res = await playFetch(audioUrl, { Accept: '*/*', 'Accept-Encoding': 'identity', ...headers });
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!isAudioBuffer(buf)) throw new Error('response is not audio');
+    const file = tmp('mp3');
+    await fs.promises.writeFile(file, buf);
+    return file;
+  };
+  const direct = /^https?:\/\//i.test(q) ? q : null;
+
+  let file = await attempt('knight', async () => {
+    const param = direct ? `url=${encodeURIComponent(direct)}` : `query=${encodeURIComponent(q)}`;
+    const data = await playFetchJson(`${base}/api/download/ytaudio?apikey=${encodeURIComponent(key)}&format=128kbps&${param}`);
+    return download(pickAudioUrl(data));
+  });
+  if (file) return file;
+
+  const watchUrl = direct || await attempt('search', () => searchYouTubeUrl(q));
+  if (!watchUrl) throw new Error(`all download APIs failed (${errors.join('; ')})`);
+
+  file = await attempt('princetechn', async () => {
+    const data = await playFetchJson(`https://api.princetechn.com/api/download/ytmp3?apikey=prince_tech_api_azfsbshfb&url=${encodeURIComponent(watchUrl)}`);
+    return download(pickAudioUrl(data), { Referer: 'https://www.youtube.com/' });
+  });
+  if (file) return file;
+
+  file = await attempt('hector', async () => {
+    const data = await playFetchJson(`https://yt-dl.officialhectormanuel.workers.dev?url=${encodeURIComponent(watchUrl)}`);
+    if (data && data.status === false) throw new Error(data.message || 'api error');
+    return download(pickAudioUrl(data));
+  });
+  if (file) return file;
+
+  file = await attempt('prexzy', async () => {
+    const data = await playFetchJson(`https://prexzyapis.com/download/ytmp3?url=${encodeURIComponent(watchUrl)}`);
+    if (!data || data.status !== true) throw new Error(data.message || 'api error');
+    return download(pickAudioUrl(data), { Referer: 'https://www.youtube.com/' });
+  });
+  if (file) return file;
+
+  throw new Error(`all download APIs failed (${errors.join('; ')})`);
+}
 async function playSong(query) {
-  return ytDownload((out, extra = []) => [
-    ...jsRuntimeArgs(config), ...ytAuthArgs(config), ...extra,
-    '--no-playlist', '--default-search', 'ytsearch1',
-    '-x', '--audio-format', 'mp3', '--audio-quality', '0',
-    '-o', out.replace('.mp3', '.%(ext)s'), '--', query,
-  ], 'mp3');
+  try {
+    return await ytDownload((out, extra = []) => [
+      ...jsRuntimeArgs(config), ...ytAuthArgs(config), ...extra,
+      '--no-playlist', '--default-search', 'ytsearch1',
+      '-x', '--audio-format', 'mp3', '--audio-quality', '0',
+      '-o', out.replace('.mp3', '.%(ext)s'), '--', query,
+    ], 'mp3');
+  } catch (err) {
+    try {
+      return await playViaApi(query);
+    } catch (apiErr) {
+      throw new Error(`playSong failed: yt-dlp: ${err.message}; api: ${apiErr.message}`);
+    }
+  }
 }
 
 function sizeOk(file) {
