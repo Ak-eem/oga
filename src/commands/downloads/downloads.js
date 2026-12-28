@@ -70,7 +70,11 @@ module.exports = [
         if (!media.sizeOk(file)) { await ctx.react('❌'); return ctx.reply('That track is too big.'); }
         await ctx.sendFile(file);
         await ctx.react('✅');
-      } catch { await ctx.react('❌'); return ctx.reply('Could not find that song.'); }
+      } catch (e) {
+        console.error('[play] failed:', (e && e.stack) || e);
+        await ctx.react('❌');
+        return ctx.reply('Could not find that song.');
+      }
     },
   },
   {
