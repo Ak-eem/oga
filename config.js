@@ -21,7 +21,7 @@ const path = require('path');
 module.exports = {
   // Shown in the menu and some replies. Rename freely.
   name: 'Oga',
-  tagline: 'Oga don lang.',
+  tagline: 'Oga don land.',
 
   // Command prefix. "." means commands look like .menu .ping .sticker
   prefix: '.',
@@ -43,10 +43,10 @@ module.exports = {
 
   // Rate limits (anti-ban). Milliseconds.
   send: {
-    minGap: 300,          // small serialization pause (baileys-antiban adds the main anti-ban jitter)
-    maxGap: 800,          // kept low so replies aren't double-delayed
-    userCooldown: 2500,   // one person can't trigger commands faster than this
-    groupCooldown: 1200,  // per-group floor
+    minGap: 300,         // small serialization pause (baileys-antiban adds the main anti-ban jitter)
+    maxGap: 800,         // kept low so replies aren't double-delayed
+    userCooldown: 2500,  // one person can't trigger commands faster than this
+    groupCooldown: 1200, // per-group floor
   },
 
   // Media limits.
