@@ -55,10 +55,16 @@ async function toMp3(input) {
   return out;
 }
 
+// yt-dlp needs a JS runtime to solve YouTube's player challenges.
+function jsRuntimeArgs(cfg) {
+  return ['--js-runtimes', `node:${cfg.bin.node || process.execPath}`, '--remote-components', 'ejs:github'];
+}
+
 // yt-dlp: download best audio as mp3 from a URL.
 async function ytAudio(url) {
   const out = tmp('mp3');
   await run(config.bin.ytdlp, [
+    ...jsRuntimeArgs(config),
     '--no-playlist', '-x', '--audio-format', 'mp3', '--audio-quality', '0',
     '-o', out.replace('.mp3', '.%(ext)s'), '--', url,
   ], { timeout: 300000 });
@@ -69,6 +75,7 @@ async function ytAudio(url) {
 async function ytVideo(url, maxHeight = 720) {
   const base = tmp('mp4');
   await run(config.bin.ytdlp, [
+    ...jsRuntimeArgs(config),
     '--no-playlist',
     '-f', `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/b[height<=${maxHeight}][ext=mp4]/b`,
     '--merge-output-format', 'mp4',
@@ -81,6 +88,7 @@ async function ytVideo(url, maxHeight = 720) {
 async function playSong(query) {
   const out = tmp('mp3');
   await run(config.bin.ytdlp, [
+    ...jsRuntimeArgs(config),
     '--no-playlist', '--default-search', 'ytsearch1',
     '-x', '--audio-format', 'mp3', '--audio-quality', '0',
     '-o', out.replace('.mp3', '.%(ext)s'), '--', query,
