@@ -60,40 +60,60 @@ function jsRuntimeArgs(cfg) {
   return ['--js-runtimes', `node:${cfg.bin.node || process.execPath}`, '--remote-components', 'ejs:github'];
 }
 
+// Optional YouTube auth: cookies from a local browser or cookies.txt, and a player client override.
+function ytAuthArgs(cfg) {
+  const y = cfg.ytdlp || {};
+  const args = [];
+  if (y.cookiesFromBrowser) args.push('--cookies-from-browser', y.cookiesFromBrowser);
+  if (y.cookiesFile) args.push('--cookies', y.cookiesFile);
+  if (y.playerClient) args.push('--extractor-args', `youtube:player_client=${y.playerClient}`);
+  return args;
+}
+
+// Clients that need no PO token (yt-dlp Po-Token-Guide); used for one retry on the bot check.
+const YT_FALLBACK_CLIENTS = 'android_vr,web_safari';
+
+// Run yt-dlp; on "Sign in to confirm you're not a bot", retry once with fallback clients.
+async function ytDownload(makeArgs, ext) {
+  let out = tmp(ext);
+  try {
+    await run(config.bin.ytdlp, makeArgs(out), { timeout: 300000 });
+  } catch (err) {
+    if (!/Sign in to confirm/i.test(err.message) || (config.ytdlp || {}).playerClient === YT_FALLBACK_CLIENTS) throw err;
+    out = tmp(ext);
+    await run(config.bin.ytdlp, makeArgs(out, ['--extractor-args', `youtube:player_client=${YT_FALLBACK_CLIENTS}`]), { timeout: 300000 });
+  }
+  return out;
+}
+
 // yt-dlp: download best audio as mp3 from a URL.
 async function ytAudio(url) {
-  const out = tmp('mp3');
-  await run(config.bin.ytdlp, [
-    ...jsRuntimeArgs(config),
+  return ytDownload((out, extra = []) => [
+    ...jsRuntimeArgs(config), ...ytAuthArgs(config), ...extra,
     '--no-playlist', '-x', '--audio-format', 'mp3', '--audio-quality', '0',
     '-o', out.replace('.mp3', '.%(ext)s'), '--', url,
-  ], { timeout: 300000 });
-  return out;
+  ], 'mp3');
 }
 
 // yt-dlp: download video (mp4, capped height for size) from a URL.
 async function ytVideo(url, maxHeight = 720) {
-  const base = tmp('mp4');
-  await run(config.bin.ytdlp, [
-    ...jsRuntimeArgs(config),
+  return ytDownload((out, extra = []) => [
+    ...jsRuntimeArgs(config), ...ytAuthArgs(config), ...extra,
     '--no-playlist',
     '-f', `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/b[height<=${maxHeight}][ext=mp4]/b`,
     '--merge-output-format', 'mp4',
-    '-o', base, '--', url,
-  ], { timeout: 300000 });
-  return base;
+    '-o', out, '--', url,
+  ], 'mp4');
 }
 
 // yt-dlp: search YouTube for a song name, return first result's audio.
 async function playSong(query) {
-  const out = tmp('mp3');
-  await run(config.bin.ytdlp, [
-    ...jsRuntimeArgs(config),
+  return ytDownload((out, extra = []) => [
+    ...jsRuntimeArgs(config), ...ytAuthArgs(config), ...extra,
     '--no-playlist', '--default-search', 'ytsearch1',
     '-x', '--audio-format', 'mp3', '--audio-quality', '0',
     '-o', out.replace('.mp3', '.%(ext)s'), '--', query,
-  ], { timeout: 300000 });
-  return out;
+  ], 'mp3');
 }
 
 function sizeOk(file) {

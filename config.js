@@ -21,7 +21,7 @@ const path = require('path');
 module.exports = {
   // Shown in the menu and some replies. Rename freely.
   name: 'Oga',
-  tagline: 'Oga don land.',
+  tagline: 'Oga don lang.',
 
   // Command prefix. "." means commands look like .menu .ping .sticker
   prefix: '.',
@@ -43,10 +43,10 @@ module.exports = {
 
   // Rate limits (anti-ban). Milliseconds.
   send: {
-    minGap: 300,         // small serialization pause (baileys-antiban adds the main anti-ban jitter)
-    maxGap: 800,         // kept low so replies aren't double-delayed
-    userCooldown: 2500,  // one person can't trigger commands faster than this
-    groupCooldown: 1200, // per-group floor
+    minGap: 300,          // small serialization pause (baileys-antiban adds the main anti-ban jitter)
+    maxGap: 800,          // kept low so replies aren't double-delayed
+    userCooldown: 2500,   // one person can't trigger commands faster than this
+    groupCooldown: 1200,  // per-group floor
   },
 
   // Media limits.
@@ -60,6 +60,16 @@ module.exports = {
   bin: {
     ffmpeg: process.env.FFMPEG_PATH || 'C:/ffmpeg/bin/ffmpeg.exe',
     ytdlp: process.env.YTDLP_PATH || 'C:/Python314/Scripts/yt-dlp.exe',
+  },
+
+  // yt-dlp YouTube auth (optional). Leave empty for anonymous downloads.
+  //  cookiesFromBrowser: 'chrome' or 'edge' — reads cookies from that local browser.
+  //  cookiesFile: full path to a cookies.txt file.
+  //  playerClient: override the YouTube player client, e.g. 'android_vr'.
+  ytdlp: {
+    cookiesFromBrowser: process.env.YTDLP_COOKIES_FROM_BROWSER || '',
+    cookiesFile: process.env.YTDLP_COOKIES_FILE || '',
+    playerClient: process.env.YTDLP_PLAYER_CLIENT || '',
   },
 
   // Optional AI for the fun commands (roast/pickup/truth/dare/wyr/riddle).
