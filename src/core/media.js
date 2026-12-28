@@ -77,7 +77,7 @@ async function ytVideo(url, maxHeight = 720) {
   await run(config.bin.ytdlp, [
     ...jsRuntimeArgs(config),
     '--no-playlist',
-    '-f', `bv[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/b[height<=${maxHeight}][ext=mp4]/b`,
+    '-f', `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/b[height<=${maxHeight}][ext=mp4]/b`,
     '--merge-output-format', 'mp4',
     '-o', base, '--', url,
   ], { timeout: 300000 });
