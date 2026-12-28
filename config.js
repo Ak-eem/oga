@@ -62,6 +62,16 @@ module.exports = {
     ytdlp: process.env.YTDLP_PATH || 'C:/Python314/Scripts/yt-dlp.exe',
   },
 
+  // yt-dlp YouTube auth (optional). Leave empty for anonymous downloads.
+  //  cookiesFromBrowser: 'chrome' or 'edge' — reads cookies from that local browser.
+  //  cookiesFile: full path to a cookies.txt file.
+  //  playerClient: override the YouTube player client, e.g. 'android_vr'.
+  ytdlp: {
+    cookiesFromBrowser: process.env.YTDLP_COOKIES_FROM_BROWSER || '',
+    cookiesFile: process.env.YTDLP_COOKIES_FILE || '',
+    playerClient: process.env.YTDLP_PLAYER_CLIENT || '',
+  },
+
   // Optional AI for the fun commands (roast/pickup/truth/dare/wyr/riddle).
   // Leave apiKey empty to keep using the built-in static lines. Groq-compatible
   // by default: get a free key at https://console.groq.com/keys.
