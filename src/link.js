@@ -19,7 +19,7 @@ const bot = new Bot({
   id,
   pairNumber: number,
   onReady: () => {
-    console.log('\n✓ Linked! Session saved under auth/' + id + '. You can close this and run "Start bot.cmd".');
+    console.log('\n✅ Linked! Session saved under auth/' + id + '. You can close this and run "Start bot.cmd".');
     setTimeout(() => process.exit(0), 2500);
   },
 });
