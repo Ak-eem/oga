@@ -71,11 +71,12 @@ const manager = {
   },
 };
 
-// Which account ids already have a saved session on disk?
-function savedAccountIds() {
+// Which account ids are linked? A folder without a login doesn't count: starting
+// it only waits on a QR nobody scans, and loops on "connection closed (code 408)".
+function linkedAccountIds() {
   if (!fs.existsSync(AUTH_ROOT)) return [];
   return fs.readdirSync(AUTH_ROOT).filter((n) => {
-    try { return fs.statSync(path.join(AUTH_ROOT, n)).isDirectory(); } catch { return false; }
+    try { return !!JSON.parse(fs.readFileSync(path.join(AUTH_ROOT, n, 'creds.json'), 'utf8')).me; } catch { return false; }
   });
 }
 
@@ -339,9 +340,10 @@ async function onGroupUpdate(bot, u) {
   }
 }
 
-// Start the main account, plus any other saved sessions.
-const ids = savedAccountIds();
-if (!ids.includes('main')) ids.unshift('main');
+// Start every linked account. With none yet, start "main" so it can be linked.
+const ids = linkedAccountIds();
+if (!ids.length) ids.push('main');
+if (!ids.includes(manager.active)) manager.active = ids[0];
 for (const id of ids) manager.add(id);
 Promise.all(manager.list().map((b) => b.start())).catch((e) => console.error('[oga] start error', e));
 
