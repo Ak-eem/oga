@@ -29,7 +29,7 @@ module.exports = [
           : `No TikTok profile found for "${name}". If you know the exact username, try ${ctx.prefix}tiktokstalk username.`);
       }
       const lines = matches.slice(0, MAX_RESULTS).map(
-        (p) => `@${p.unique_id} — ${p.nickname || '—'} — ${fmtCount(p.follower_count)} followers`
+        (p) => `@${p.unique_id}${p.verified ? ' ✔️' : ''} — ${p.nickname || '—'} — ${fmtCount(p.follower_count)} followers`
       );
       lines.push(`Use ${ctx.prefix}tiktokstalk @handle for the full profile`);
       await ctx.reply(lines.join('\n'));

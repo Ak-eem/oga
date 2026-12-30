@@ -52,7 +52,7 @@ async function lookupProfile(handle) {
 // --- Finding someone by name -------------------------------------------------
 // TikTok's search needs a login, so we guess the likely handles, look each one
 // up, and rank the real ones.
-const MAX_GUESSES = 10;
+const MAX_GUESSES = 12;
 const AT_ONCE = 2; // more than this and TikTok starts refusing
 
 const plain = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -63,8 +63,11 @@ function guessHandles(name) {
   if (!words.length) return [];
   const joins = (w) => [w.join(''), w.join('_'), w.join('.')];
   const base = words.join('');
+  // Well-known people often hold a one-word handle (cristiano ronaldo -> @cristiano).
+  const single = words.length > 1 ? words.filter((w) => w.length >= 4) : [];
   const out = [
     ...joins(words),
+    ...single,
     ...joins(words.map((w) => w.replace(/(.)\1+/g, '$1'))), // "lamee" -> "lame"
     ...joins([...words].reverse()),
     `${base}official`, `real${base}`, `${base}_`, `${base}1`,
@@ -87,8 +90,22 @@ function similarity(a, b) {
   return 1 - prev[b.length] / Math.max(a.length, b.length);
 }
 
-// -> { matches, failed }: real profiles, best first, each with .match (0-1, how
-// close the display name is). failed counts guesses TikTok gave no answer for.
+// Two steps, so fame can never hand back the wrong person: a profile must carry
+// roughly the name that was typed before it is considered at all, and only then
+// does the verified badge and the size of the following decide between them.
+const MIN_MATCH = 0.5;
+
+function rank(p) {
+  const fame = Math.log10((Number(p.follower_count) || 0) + 1) / 9; // 1B -> 1
+  return p.match * 0.35 + fame * 0.5 + (p.verified ? 0.35 : 0) - (p.isPrivate ? 0.05 : 0);
+}
+
+// Verified and a close name: nobody else is going to beat this, so stop looking.
+const isTheOne = (p) => p.verified && p.match >= 0.75;
+
+// -> { matches, best, failed }. matches: every real profile found, best first,
+// each with .match (0-1, how close the display name is). best: the one to go
+// with, or null when nothing carries the name. failed: lookups TikTok refused.
 async function findProfiles(name) {
   const queue = guessHandles(name);
   const matches = [];
@@ -98,16 +115,18 @@ async function findProfiles(name) {
       const handle = queue.shift();
       try {
         const r = await lookupProfile(handle);
-        if (r.status !== 'notfound') matches.push({ ...r.profile, isPrivate: r.status === 'private', match: similarity(name, r.profile.nickname) });
+        if (r.status !== 'notfound') {
+          const p = { ...r.profile, isPrivate: r.status === 'private', match: similarity(name, r.profile.nickname) };
+          matches.push(p);
+          if (isTheOne(p)) { queue.length = 0; return; }
+        }
       } catch (e) { failed++; console.error('[tiktok] find:', handle, e.message); }
       await sleep(300);
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, worker));
-  // Display name counts most; a big following lifts the real person over fan pages.
-  const score = (p) => p.match + Math.log10((Number(p.follower_count) || 0) + 1) / 16;
-  matches.sort((a, b) => score(b) - score(a));
-  return { matches, failed };
+  matches.sort((a, b) => rank(b) - rank(a));
+  return { matches, best: matches.find((p) => p.match >= MIN_MATCH) || null, failed };
 }
 
-module.exports = { lookupProfile, findProfiles, guessHandles, similarity };
+module.exports = { lookupProfile, findProfiles, guessHandles, similarity, rank, MIN_MATCH };

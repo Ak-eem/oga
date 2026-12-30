@@ -77,26 +77,54 @@ function ytdlpProfile(user) {
 // Recent videos come through our Cloudflare Worker (worker/tiktok-worker.mjs).
 const TT_WORKER = (process.env.TT_WORKER_BASE || 'https://proud-union-6a16.akeemganikale10.workers.dev').replace(/\/+$/, '');
 
+// A weak connection drops big downloads part-way, so every fetch gets a few
+// goes with a growing pause, and the whole run has a time limit. Whatever
+// arrives is sent; the rest is skipped rather than holding up the chat.
+const VIDEO_TRIES = 3;
+const VIDEO_TIMEOUT = 120000;
+const VIDEO_BUDGET = 5 * 60 * 1000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function retry(label, fn) {
+  for (let i = 1; ; i++) {
+    try { return await fn(); }
+    catch (e) {
+      if (i >= VIDEO_TRIES) throw e;
+      console.error(`[tiktokstalk] ${label} try ${i}: ${e.message}`);
+      await sleep(1500 * i);
+    }
+  }
+}
+
 // Send up to 5 recent videos as plain video bubbles, in order. Returns how many.
 async function sendRecentVideos(ctx, handle) {
-  const j = await web.getJSON(`${TT_WORKER}/?handle=${encodeURIComponent(handle)}`, { timeout: 20000 });
+  const url = `${TT_WORKER}/?handle=${encodeURIComponent(handle)}`;
+  const j = await retry('list', () => web.getJSON(url, { timeout: 45000 }));
   const vids = ((j && j.videos) || []).filter((v) => v.src).slice(0, 5);
+  const until = Date.now() + VIDEO_BUDGET;
+
   const load = async (v) => {
-    try { return await media.playableVideo(await web.getBuffer(v.src, { timeout: 60000 })); }
-    catch (e) { console.error('[tiktokstalk] video:', e.message); return null; }
+    try {
+      const buf = await retry('download', () => web.getBuffer(v.src, { timeout: VIDEO_TIMEOUT }));
+      return await media.playableVideo(buf);
+    } catch (e) { console.error('[tiktokstalk] video gave up:', e.message); return null; }
   };
+
   let sent = 0;
   let next = vids.length ? load(vids[0]) : null;
   for (let i = 0; i < vids.length; i++) {
     const current = next;
-    next = i + 1 < vids.length ? load(vids[i + 1]) : null; // fetch the next while this one sends
+    const more = i + 1 < vids.length && Date.now() < until;
+    next = more ? load(vids[i + 1]) : null; // fetch the next while this one sends
     const file = await current;
-    if (!file || !media.sizeOk(file)) continue;
+    if (!file) continue;
+    if (!media.sizeOk(file)) { try { fs.unlinkSync(file); } catch {} continue; }
     try {
       await ctx.sendFile(file, vids[i].play == null ? {} : { caption: `${fmt(vids[i].play)} views` });
       sent++;
     } catch (e) { console.error('[tiktokstalk] send:', e.message); }
     try { fs.unlinkSync(file); } catch {}
+    if (!more && i + 1 < vids.length) { console.error('[tiktokstalk] out of time; sent', sent); break; }
   }
   return sent;
 }
@@ -136,8 +164,7 @@ module.exports = [
         }
         // A name, or a handle that doesn't exist: look for the closest real profile.
         if (!profile && !unsure.length) {
-          const { matches, failed } = await tiktok.findProfiles(query);
-          const best = isName ? matches[0] : matches.find((m) => m.match >= 0.6);
+          const { best, failed } = await tiktok.findProfiles(query);
           if (best) {
             profile = best;
             isPrivate = best.isPrivate;
@@ -229,7 +256,7 @@ module.exports = [
           let sent = 0;
           try { sent = await sendRecentVideos(ctx, p.unique_id); }
           catch (e) { console.error('[tiktokstalk] videos:', e.message); }
-          if (!sent) await ctx.reply('_(I could not load the videos right now.)_');
+          if (!sent) await ctx.reply('_(Videos would not download — the connection dropped them. Try again.)_');
         }
         await ctx.react('✅');
       } catch (e) {
