@@ -238,6 +238,10 @@ async function playViaApi(query) {
 
   throw new Error(`all download APIs failed (${errors.join('; ')})`);
 }
+// Set PLAY_API_FALLBACK=false in .env to test yt-dlp alone, with no fallback
+// to the third-party download APIs. Defaults on (true) when unset.
+const PLAY_API_FALLBACK = process.env.PLAY_API_FALLBACK !== 'false';
+
 async function playSong(query) {
   try {
     return await ytDownload((out, extra = []) => [
@@ -247,6 +251,7 @@ async function playSong(query) {
       '-o', out.replace('.mp3', '.%(ext)s'), '--', query,
     ], 'mp3');
   } catch (err) {
+    if (!PLAY_API_FALLBACK) throw new Error(`playSong failed: yt-dlp: ${err.message} (API fallback disabled)`);
     try {
       return await playViaApi(query);
     } catch (apiErr) {
