@@ -105,7 +105,7 @@ module.exports = [
         const p = profile;
         const card =
           `🕵️ *TikTok — @${p.unique_id}*${p.verified ? ' ✔️' : ''}${viaYtdlp ? ' (via yt-dlp)' : ''}\n` +
-          `${p.nickname ? `*${p.nickname}*\n` : ''}`` +
+          `${p.nickname ? `*${p.nickname}*\n` : ''}` +
           `\n👥 Followers: *${fmtOpt(p.follower_count)}*` +
           `\n➡️ Following: *${fmtOpt(p.following_count)}*` +
           `\n❤️ Likes: *${fmtOpt(p.heart_count)}*` +
