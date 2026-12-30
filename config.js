@@ -47,6 +47,13 @@ module.exports = {
     maxGap: 800,         // kept low so replies aren't double-delayed
     userCooldown: 2500,  // one person can't trigger commands faster than this
     groupCooldown: 1200, // per-group floor
+    // baileys-antiban's own per-send pacing (core/bot.js ANTIBAN_CONFIG reads
+    // these). This is the main reason replies feel slow — it's deliberate,
+    // so the account looks human rather than bot-fast. Lowering it raises
+    // ban risk; it's here, not hardcoded, so that trade-off is visible and
+    // .ping can explain it instead of just looking broken.
+    antibanMinDelayMs: 1200,
+    antibanMaxDelayMs: 4000,
   },
 
   // Media limits.

@@ -32,8 +32,8 @@ const ANTIBAN_CONFIG = {
   maxPerMinute: 8,
   maxPerHour: 180,
   maxPerDay: 1200,
-  minDelayMs: 1200,
-  maxDelayMs: 4000,
+  minDelayMs: config.send.antibanMinDelayMs,
+  maxDelayMs: config.send.antibanMaxDelayMs,
   warmupDays: 0,                   // no warm-up ramp (established numbers)
   autoPauseAt: 'critical',         // only pause sends if risk hits critical
   logging: false,

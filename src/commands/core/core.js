@@ -74,7 +74,12 @@ module.exports = [
     async run(ctx) {
       const t = Date.now();
       await ctx.reply('Pinging...');
-      return ctx.reply(`🏓 Pong! ${Date.now() - t}ms`);
+      const ms = Date.now() - t;
+      const { antibanMinDelayMs: min, antibanMaxDelayMs: max } = config.send;
+      return ctx.reply(
+        `🏓 Pong! ${ms}ms\n` +
+        `_(~${min}-${max}ms of that is deliberate anti-ban pacing, not the bot being slow — see config.js \`send\`)_`
+      );
     },
   },
   {
