@@ -1,7 +1,14 @@
 // "Stalk" commands: pull a public profile + a few posts for a username.
 const web = require('../../core/web');
 
-const TIKWM = process.env.TIKWM_BASE || 'https://www.tikwm.com';
+const BASES = (process.env.TIKWM_BASE || 'https://www.tikwm.com,https://tikwm.com').split(',').map((s) => s.trim());
+const TIKWM = BASES[0];
+const HEADERS = {
+  Referer: 'https://www.tikwm.com/',
+  Origin: 'https://www.tikwm.com',
+  Accept: 'application/json, text/plain, */*',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
 const abs = (base, u) => (!u ? null : (u.startsWith('http') ? u : base + (u.startsWith('/') ? '' : '/') + u));
 const fmt = (n) => {
   n = Number(n) || 0;
@@ -14,7 +21,14 @@ const fmt = (n) => {
 // TikWM's free tier needs no key but allows about 1 request per second.
 let tikwmQueue = Promise.resolve();
 function tikwm(path) {
-  const call = tikwmQueue.then(() => web.getJSON(TIKWM + path));
+  const call = tikwmQueue.then(async () => {
+    let err;
+    for (const base of BASES) {
+      try { return await web.getJSON(base + path, { headers: HEADERS }); }
+      catch (e) { err = e; }
+    }
+    throw err;
+  });
   tikwmQueue = call.catch(() => {}).then(() => new Promise((r) => setTimeout(r, 1100)));
   return call;
 }
