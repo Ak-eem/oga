@@ -1,0 +1,36 @@
+name: tmp-add-loop
+
+on:
+  push:
+    branches: [feat/loop-command]
+    paths:
+      - 'tmp-add-loop.js'
+      - '.github/workflows/tmp-add-loop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  add-loop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/loop-command
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Write src/commands/tools/loop.js
+        run: node tmp-add-loop.js
+      - name: Syntax check loop.js
+        run: node --check src/commands/tools/loop.js
+      - name: Show loop.js
+        run: cat src/commands/tools/loop.js
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/commands/tools/loop.js
+          git commit -m "feat(tools): add .loop command"
+          git push origin HEAD:feat/loop-command
