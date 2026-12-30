@@ -50,9 +50,6 @@ const ANTIBAN_WRAP_OPTS = {
 
 const AUTH_ROOT = path.join(__dirname, '..', '..', 'auth');
 
-// The temporary login page is process-wide: at most one at a time, started on
-// demand by whichever bot needs linking (see _startLogin).
-let loginPage = null;
 
 class Bot {
   constructor({ id = 'main', registry, pairNumber = null,
@@ -77,7 +74,6 @@ class Bot {
     this.sock = null;
     this.client = null;         // alias of sock (ctx compatibility)
     this._pairAsked = false;
-    this._login = null;           // handle to the temp login page, if this bot started it
     this._lastQR = null;          // last QR string from WhatsApp (never printed)
     this.pairCode = null;         // last pairing code (never printed)
     this.loginState = 'starting'; // starting | qr | pair | ready
@@ -208,42 +204,14 @@ class Bot {
     const code = await this.sock.requestPairingCode(num);
     this.pairCode = code && code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
     this.loginState = 'pair';
-    this._startLogin();
-    console.log(`[${this.id}] Pairing code requested — open the dashboard`);
     if (this.onPair) this.onPair(this.id, this.pairCode);
     return this.pairCode;
   }
 
-  // Start the temporary login page (src/login.js) when DASHBOARD_TOKEN is set.
   // At most one page per process; returns the handle, or null when disabled or
   // when it could not start. Never throws.
-  _startLogin() {
-    if (loginPage) return loginPage;
-    if (!process.env.DASHBOARD_TOKEN) return null;
-    try {
-      const { startLogin } = require('../login');
-      loginPage = startLogin({
-        bot: this,
-        port: process.env.PORT || 3000,
-        token: process.env.DASHBOARD_TOKEN,
-      });
-      this._login = loginPage;
-    } catch (e) {
-      loginPage = null;
-      this._login = null;
-      console.error(`[${this.id}] login page failed to start (${e.message}) — continuing without it`);
-    }
-    return this._login;
-  }
 
-  // Close the login page this bot started (e.g. once the account links) and
   // clear the process-wide handle.
-  _closeLogin(why) {
-    if (!this._login) return;
-    try { this._login.close(why); } catch {}
-    if (loginPage === this._login) loginPage = null;
-    this._login = null;
-  }
 
   _wire(sock) {
     sock.ev.on('connection.update', (u) => this._onConnection(u).catch(() => {}));
@@ -289,17 +257,14 @@ class Bot {
       if (qr !== this._lastQR) {
         this._lastQR = qr;
         this.loginState = 'qr';
-        console.log(`[${this.id}] Login required — open the dashboard`);
         if (this.onQR) this.onQR(this.id, qr);
       }
-      this._startLogin();
     }
 
     if (connection === 'open') {
       this.ready = true;
       this.loginState = 'ready';
       this._reconnects = 0;
-      this._closeLogin('linked');
       this.me = this.sock.user && this.sock.user.id
         ? jidNormalizedUser(this.sock.user.id) : null;
       // The account that actually got linked is always the real owner, no
