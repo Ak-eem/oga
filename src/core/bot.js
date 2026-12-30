@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const pino = require('pino');
 const baileys = require('@whiskeysockets/baileys');
-const config = require('../config');
+const config = require('../../config');
 const db = require('./db');
 const queue = require('./queue');
 
@@ -185,7 +185,7 @@ class Bot {
     return sock;
   }
 
-  // Phone number to request a pairing code for: PAIR_PHONE wins over the
+  // Phone number to request a pairing code for: PAIR_PHONE env wins over the
   // constructor arg. Digits only; null when neither is set.
   _pairPhone() {
     const raw = process.env.PAIR_PHONE || this.pairNumber;
