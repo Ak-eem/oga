@@ -35,6 +35,9 @@ module.exports = {
   // Optional shared password: whoever messages ".auth <key>" to a bot gets owner-level access on that bot. Empty = disabled.
   overrideKey: (process.env.OVERRIDE_KEY || '').trim(),
 
+  // How long that access lasts, in hours.
+  authHours: Number(process.env.AUTH_HOURS) > 0 ? Number(process.env.AUTH_HOURS) : 24,
+
   // Who the bot answers.
   //  'allowlist' = owner anywhere + only groups switched on with ".bot on" (recommended for a main number)
   //  'open'      = anyone, any chat

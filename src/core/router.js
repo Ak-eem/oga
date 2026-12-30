@@ -4,6 +4,7 @@ const config = require('../../config');
 const db = require('./db');
 const queue = require('./queue');
 const wa = require('./wautil');
+const access = require('./access');
 const { resolve } = require('./loader');
 const { buildCtx } = require('./ctx');
 
@@ -22,7 +23,7 @@ function chatAllowed({ isGroup, isOwner, groupEnabled }) {
   const mode = db.setting('mode') || config.mode;
   if (mode === 'private') return isOwner;
   if (mode === 'open') return true;
-  // allowlist (default): owner anywhere, plus groups switched on
+  // allowlist: owner anywhere, plus groups switched on
   if (isOwner) return true;
   if (isGroup) return groupEnabled;
   return false; // strangers in DMs are ignored
@@ -43,8 +44,7 @@ async function handle(bot, m) {
   const sender = fromMe ? (bot.me || wa.userJid(config.owner))
     : (isGroup ? (m.key.participant || m.participant) : chatId);
   const senderNum = wa.num(sender);
-  const sudo = db.setting('sudo') || [];
-  const isOwner = senderNum === config.owner || senderNum === config.creator || fromMe || sudo.includes(senderNum);
+  const isOwner = access.isOwner(senderNum, fromMe);
   const g = isGroup ? db.group(chatId) : null;
   const mode = db.setting('mode') || config.mode;
 
@@ -70,6 +70,9 @@ async function handle(bot, m) {
 
   // Permission checks.
   if (cmd.ownerOnly && !isOwner) return deny();
+  if (cmd.permanentOnly && !access.isPermanentOwner(senderNum, fromMe)) {
+    return bot.sendText(chatId, 'Temporary access cannot use this one.', m);
+  }
   if (cmd.groupOnly && !isGroup) {
     return isOwner ? bot.sendText(chatId, 'This one na for groups only.', m) : deny();
   }

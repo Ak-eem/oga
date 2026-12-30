@@ -9,6 +9,7 @@ const media = require('./core/media');
 const wa = require('./core/wautil');
 const store = require('./core/store');
 const ai = require('./core/ai');
+const access = require('./core/access');
 const { loadCommands } = require('./core/loader');
 const { handle, parse } = require('./core/router');
 const { Bot, AUTH_ROOT } = require('./core/bot');
@@ -276,10 +277,11 @@ async function onMessage(bot, m, type) {
 
   try { await autoFeatures(bot, m, chatId, isGroup, fromMe, senderNum); } catch {}
 
-  // PM blocker: ignore DMs from strangers (non-owner/sudo) when on.
-  if (!isGroup && !fromMe && db.setting('pmblocker')) {
-    const sudo = db.setting('sudo') || [];
-    if (senderNum !== config.owner && !sudo.includes(senderNum)) return;
+  // PM blocker: ignore DMs from strangers (non-owner/sudo) when on. ".auth" still
+  // gets through, since a DM is the only place it works.
+  if (!isGroup && !fromMe && db.setting('pmblocker') && !access.isOwner(senderNum)) {
+    const parsed = parse(wa.textOf(m.message));
+    if (!parsed || parsed.command !== 'auth') return;
   }
 
   // Group moderation.

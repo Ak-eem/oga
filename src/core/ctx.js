@@ -7,6 +7,7 @@ const config = require('../../config');
 const db = require('./db');
 const wa = require('./wautil');
 const store = require('./store');
+const access = require('./access');
 
 async function buildCtx(bot, m, parsed) {
   const sock = bot.sock;
@@ -17,8 +18,7 @@ async function buildCtx(bot, m, parsed) {
   const sender = fromMe ? (bot.me || wa.userJid(config.owner))
     : (isGroup ? (m.key.participant || m.participant) : chatId);
   const senderNum = wa.num(sender);
-  const isOwner = senderNum === config.owner || senderNum === config.creator || fromMe
-    || (db.setting('sudo') || []).includes(senderNum);
+  const isOwner = access.isOwner(senderNum, fromMe);
 
   let isAdmin = false;
   let groupMeta = null;

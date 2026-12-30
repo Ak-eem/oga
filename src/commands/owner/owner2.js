@@ -1,6 +1,7 @@
 // More owner tools: block list, sudo users, bot profile.
 const fs = require('fs');
 const db = require('../../core/db');
+const access = require('../../core/access');
 
 async function target(ctx) {
   if (ctx.mentions[0]) return ctx.mentions[0];
@@ -29,12 +30,14 @@ module.exports = [
     },
   },
   {
-    name: 'sudo', category: 'owner', ownerOnly: true, desc: 'Grant owner-level command access to a user', usage: 'sudo add|del|list @user',
+    name: 'sudo', category: 'owner', ownerOnly: true, permanentOnly: true, desc: 'Grant owner-level command access to a user', usage: 'sudo add|del|list @user',
     async run(ctx) {
       const sub = (ctx.args[0] || 'list').toLowerCase();
       const list = db.setting('sudo') || [];
       if (sub === 'list') {
-        return ctx.reply(list.length ? '👑 Sudo users:\n' + list.map((n) => '• ' + n).join('\n') : 'No sudo users yet. Add one: ' + ctx.prefix + 'sudo add @user');
+        const temp = access.sessions().map((s) => `• ${s.ids[0]} (${Math.ceil((s.until - Date.now()) / 3600000)}h left)`);
+        const perm = list.length ? '👑 Sudo users:\n' + list.map((n) => '• ' + n).join('\n') : 'No sudo users yet. Add one: ' + ctx.prefix + 'sudo add @user';
+        return ctx.reply(perm + (temp.length ? '\n\n🔓 Temporary (.auth):\n' + temp.join('\n') : ''));
       }
       const jid = ctx.mentions[0] || (ctx.args[1] ? ctx.args[1].replace(/\D/g, '') + '@s.whatsapp.net' : (await target(ctx)));
       if (!jid) return ctx.reply('Tag the user: ' + ctx.prefix + 'sudo add @user');
@@ -46,6 +49,7 @@ module.exports = [
       }
       if (sub === 'del' || sub === 'remove') {
         db.setting('sudo', list.filter((n) => n !== num)); db.save();
+        access.revoke(num);
         return ctx.reply(`Removed @${num} from sudo.`);
       }
       return ctx.reply(`${ctx.prefix}sudo add|del|list @user`);

@@ -2,7 +2,7 @@
   OGA — your personal WhatsApp bot (Baileys edition)
 ================================================================
 
-Oga don land. A WhatsApp bot with ~90 commands that grows to hundreds,
+Oga don land. A WhatsApp bot with 180+ commands that grows to hundreds,
 plus a local DASHBOARD that is your remote window into every linked
 number: see the accounts, read their chats, and reply from the browser.
 
@@ -64,10 +64,20 @@ THE DASHBOARD (your remote window):
 - Change the dot with  .setprefix !
 
 WHO THE BOT ANSWERS (important for a main number):
-- Default "allowlist" mode: it answers YOU anywhere, and in groups only
-  after you send  .bot on  in that group. Strangers are ignored.
-- .mode open     -> anyone, anywhere (more fun, more ban risk)
-- .mode private  -> only you
+- Default "open" mode: it answers ANYONE, in any chat. Owner commands stay
+  locked to you. More fun, but more ban risk.
+- .mode allowlist -> you anywhere, plus groups where you send  .bot on
+                     Strangers are ignored. Safest for a main number.
+- .mode private   -> only you
+- The default is "mode" in config.js. Whatever you set with .mode wins.
+
+SHARING OWNER ACCESS:
+- .sudo add @user  -> permanent, until you send  .sudo del @user
+- .auth <key>      -> temporary (24 hours), for anyone who has the
+                     OVERRIDE_KEY from your .env. Works only in a private
+                     chat with the bot, and the bot messages you each time.
+                     Off unless you set a key. AUTH_HOURS changes the time.
+- .sudo list shows both kinds. .sudo del ends either one.
 
 ----------------------------------------------------------------
   THE SPECIAL ONES
@@ -103,7 +113,9 @@ stay portable.
   STAYING UN-BANNED
 ----------------------------------------------------------------
 - This is unofficial. WhatsApp can ban numbers that act like bots.
-- Oga never messages anyone first and has NO mass-broadcast command.
+- .broadcast messages all your chats, one at a time with gaps. It asks you
+  to confirm first. Mass-sending is the #1 way to get banned, so only use
+  it for people who expect to hear from you.
 - Sending is rate-limited on purpose. Don't remove those limits.
 - A spare SIM is safer than a main line. Your call.
 
