@@ -113,7 +113,32 @@ const PLAY_API_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 const PLAY_API_DEFAULT_BASE = 'https://knightbotapi.stream';
 const PLAY_API_DEFAULT_KEY = 'knight';
 
+// Refuse to fetch a URL that resolves to this machine or its local network —
+// a compromised/malicious third-party download API could otherwise hand back
+// e.g. http://127.0.0.1:4545/... (the dashboard) or a cloud metadata address,
+// and we'd request it with no restriction.
+const dns = require('dns').promises;
+const net = require('net');
+function isPrivateIp(ip) {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 127 || a === 10 || a === 0 || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  const low = ip.toLowerCase();
+  return low === '::1' || low.startsWith('fe80:') || low.startsWith('fc') || low.startsWith('fd');
+}
+async function assertPublicUrl(urlStr) {
+  const u = new URL(urlStr);
+  if (!/^https?:$/.test(u.protocol)) throw new Error('blocked url: bad scheme');
+  if (u.hostname === 'localhost') throw new Error('blocked url: localhost');
+  const addrs = await dns.lookup(u.hostname, { all: true }).catch(() => []);
+  if (!addrs.length) throw new Error('blocked url: unresolvable host');
+  if (addrs.some((a) => isPrivateIp(a.address))) throw new Error('blocked url: private/internal address');
+}
+
 async function playFetch(url, headers = {}) {
+  await assertPublicUrl(url);
   const res = await fetch(url, {
     redirect: 'follow',
     headers: { 'User-Agent': PLAY_API_UA, ...headers },

@@ -24,8 +24,8 @@ function send(chatId, text) {
   return tg('sendMessage', { chat_id: chatId, text, parse_mode: 'Markdown', disable_web_page_preview: true }).catch(() => {});
 }
 
-// Admin commands (/status): only owner / explicitly allowed ids. Linking is open.
-function isAllowed(id) { return ALLOWED.length === 0 || ALLOWED.includes(String(id)); }
+// Linking and admin commands: only the owner and explicitly allowed ids.
+function isAllowed(id) { return ALLOWED.includes(String(id)); }
 
 const HELP =
   '*Oga — WhatsApp linker*\n\n' +
@@ -82,8 +82,8 @@ function startTelegram(manager) {
     const c = cmd.toLowerCase().replace(/@.*$/, ''); // strip @botname
 
     if (c === '/start' || c === '/help') return send(chatId, HELP);
+    if (!isAllowed(fromId)) return send(chatId, '🔒 You are not on the allow-list.');
     if (c === '/link') return handleLink(chatId, args);
-    if (!isAllowed(fromId)) return send(chatId, '🔒 You are not on the allow-list for admin commands.');
     if (c === '/status') return handleStatus(chatId);
     if (c.startsWith('/')) return send(chatId, 'Unknown command. Try /help.');
   }
