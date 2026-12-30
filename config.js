@@ -91,6 +91,14 @@ module.exports = {
     baseUrl: process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1',
   },
 
+  // Web search (optional, free). Lets .tiktokstalk and .tiktokfind find someone
+  // by name the way the TikTok app does, instead of guessing usernames.
+  // Without it the bot still works, but only by guessing. See .env.example.
+  search: {
+    apiKey: process.env.GOOGLE_SEARCH_KEY || '',
+    cx: process.env.GOOGLE_SEARCH_CX || '',
+  },
+
   // Ghost mode default: no blue ticks, no typing, no "online" presence.
   ghost: true,
 

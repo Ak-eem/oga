@@ -3,6 +3,7 @@
 // which the third-party APIs can't tell apart from being blocked.
 const web = require('./web');
 const db = require('./db');
+const search = require('./search');
 
 const NOT_FOUND = 10221;
 const PRIVATE = 10222;
@@ -79,6 +80,18 @@ function guessHandles(name) {
   return [...new Set(out)].filter((h) => /^[\w.]{2,24}$/.test(h)).slice(0, MAX_GUESSES);
 }
 
+// The handles a web search already believes answer this name, in its order —
+// its first result is nearly always the person meant. Empty when search is off.
+async function searchHandles(name) {
+  const out = [];
+  for (const hit of await search.webSearch(`${name} site:tiktok.com`)) {
+    const m = String(hit.link).match(/tiktok\.com\/@([A-Za-z0-9._]{1,24})/i);
+    const handle = m && m[1].toLowerCase().replace(/\.$/, '');
+    if (handle && !out.includes(handle)) out.push(handle);
+  }
+  return out;
+}
+
 // 1 = same letters, 0 = nothing in common (edit distance over length).
 function similarity(a, b) {
   a = letters(a); b = letters(b);
@@ -110,8 +123,9 @@ const isTheOne = (p) => p.verified && p.match >= 0.75;
 // -> { matches, best, failed }. matches: every real profile found, best first,
 // each with .match (0-1, how close the display name is). best: the one to go
 // with, or null when nothing carries the name. failed: lookups TikTok refused.
-async function findProfiles(name) {
-  const queue = guessHandles(name);
+// Look up a list of handles and keep the real ones. Stops early on a certain hit.
+async function probeHandles(name, handles) {
+  const queue = [...handles];
   const matches = [];
   let failed = 0;
   const worker = async () => {
@@ -129,8 +143,25 @@ async function findProfiles(name) {
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, worker));
+  return { matches, failed };
+}
+
+// Search first, because its answer is the person; fall back to guessing
+// usernames when search is off, finds nothing, or is out of free searches.
+async function findProfiles(name) {
+  const found = await searchHandles(name);
+  let { matches, failed } = await probeHandles(name, found.slice(0, 6));
+  let best = matches.find((p) => p.match >= MIN_MATCH) || null;
+
+  if (!best) {
+    const rest = guessHandles(name).filter((h) => !found.includes(h));
+    const more = await probeHandles(name, rest);
+    matches = matches.concat(more.matches);
+    failed += more.failed;
+  }
   matches.sort((a, b) => rank(b) - rank(a));
-  return { matches, best: matches.find((p) => p.match >= MIN_MATCH) || null, failed };
+  best = matches.find((p) => p.match >= MIN_MATCH) || null;
+  return { matches, best, failed };
 }
 
 // --- Remembering who we've seen ----------------------------------------------
@@ -171,6 +202,6 @@ async function findRenamed(handle, currentId = null) {
 }
 
 module.exports = {
-  lookupProfile, findProfiles, guessHandles, similarity, rank, MIN_MATCH,
+  lookupProfile, findProfiles, guessHandles, searchHandles, similarity, rank, MIN_MATCH,
   remember, recall, findRenamed,
 };
