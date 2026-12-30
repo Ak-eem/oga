@@ -82,14 +82,21 @@ function guessHandles(name) {
 
 // The handles a web search already believes answer this name, in its order —
 // its first result is nearly always the person meant. Empty when search is off.
+//
+// The search engine may be set up to cover the whole web or only tiktok.com, so
+// ask the narrow way first and widen if that comes back empty. The second ask
+// only happens when the first found nothing, so it rarely costs a search.
 async function searchHandles(name) {
-  const out = [];
-  for (const hit of await search.webSearch(`${name} site:tiktok.com`)) {
-    const m = String(hit.link).match(/tiktok\.com\/@([A-Za-z0-9._]{1,24})/i);
-    const handle = m && m[1].toLowerCase().replace(/\.$/, '');
-    if (handle && !out.includes(handle)) out.push(handle);
+  for (const query of [`${name} site:tiktok.com`, `${name} tiktok`]) {
+    const out = [];
+    for (const hit of await search.webSearch(query)) {
+      const m = String(hit.link).match(/tiktok\.com\/@([A-Za-z0-9._]{1,24})/i);
+      const handle = m && m[1].toLowerCase().replace(/\.$/, '');
+      if (handle && !out.includes(handle)) out.push(handle);
+    }
+    if (out.length) return out;
   }
-  return out;
+  return [];
 }
 
 // 1 = same letters, 0 = nothing in common (edit distance over length).

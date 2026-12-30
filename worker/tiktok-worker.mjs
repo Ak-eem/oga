@@ -4,6 +4,8 @@
 //
 //   /?handle=nasa       -> profile stats + up to 5 recent videos (JSON)
 //   /?handle=nasa&v=0   -> the mp4 for video 0..4
+//   /?video=<id>        -> what we know about one video, by its id (JSON)
+//   /?video=<id>&dl=1   -> that video's mp4, best quality available
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const HEADERS = { 'user-agent': UA, 'accept-language': 'en-US,en;q=0.9' };
 
@@ -42,12 +44,53 @@ async function getVideos(handle) {
   return { ids, plays, srcs };
 }
 
+// One video by its id, whatever account it belongs to. The id is enough: the
+// handle in a TikTok link is ignored, so this still works after a rename.
+// Picks the highest bitrate on offer, so the quality does not drop.
+async function getVideoById(id) {
+  const r = await fetch(`https://www.tiktok.com/@i/video/${encodeURIComponent(id)}`, { headers: HEADERS });
+  const html = await r.text();
+  const m = html.match(/<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) return { ok: false, error: 'no video data (status ' + r.status + ', ' + html.length + ' bytes)' };
+  const detail = (JSON.parse(m[1]).__DEFAULT_SCOPE__ || {})['webapp.video-detail'] || {};
+  const item = detail.itemInfo && detail.itemInfo.itemStruct;
+  if (!item) return { ok: false, error: 'TikTok status ' + detail.statusCode };
+
+  const v = item.video || {};
+  const rates = (v.bitrateInfo || [])
+    .map((b) => ({ bitrate: b.Bitrate || 0, url: ((b.PlayAddr || {}).UrlList || []).slice(-1)[0] }))
+    .filter((b) => b.url)
+    .sort((a, b) => b.bitrate - a.bitrate);
+  const best = rates[0];
+  return {
+    ok: true,
+    id: item.id || String(id),
+    handle: (item.author || {}).uniqueId || '',
+    desc: item.desc || '',
+    width: v.width || null,
+    height: v.height || null,
+    bitrate: best ? best.bitrate : null,
+    qualities: rates.length,
+    src: best ? best.url : (v.playAddr || ''),
+  };
+}
+
 export default {
   async fetch(req) {
     try {
       const url = new URL(req.url);
+      const videoId = (url.searchParams.get('video') || '').replace(/\D/g, '');
+      if (videoId) {
+        const info = await getVideoById(videoId);
+        if (!info.ok || !url.searchParams.get('dl')) return json(info, info.ok ? 200 : 404);
+        const vr = await fetch(info.src, { headers: { ...HEADERS, referer: 'https://www.tiktok.com/' } });
+        if (!vr.ok) return json({ ok: false, error: 'cdn ' + vr.status }, 502);
+        const buf = await vr.arrayBuffer();
+        return new Response(buf, { headers: { 'content-type': 'video/mp4', 'content-length': String(buf.byteLength) } });
+      }
+
       const handle = (url.searchParams.get('handle') || '').replace(/^@+/, '').trim();
-      if (!handle) return json({ ok: false, error: 'missing ?handle=' });
+      if (!handle) return json({ ok: false, error: 'missing ?handle= or ?video=' });
 
       const v = url.searchParams.get('v');
       if (v !== null) {
