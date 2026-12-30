@@ -351,6 +351,42 @@ module.exports = [
               }
               await ctx.reply(lines.join('\n'));
               if (typeof ctx.react === 'function') { try { await ctx.react('✅'); } catch (e) {} }
+
+              try {
+                const os = require('os');
+                const fs = require('fs');
+                const path = require('path');
+                const { execFile } = require('child_process');
+                let ff = 'ffmpeg';
+                try { ff = require('../../../config').bin.ffmpeg || 'ffmpeg'; } catch (e0) {}
+                let sent = 0;
+                for (const v of vids.slice(0, 5)) {
+                  if (!v || !v.src) continue;
+                  try {
+                    const buf = await web.getBuffer(v.src);
+                    if (!buf || !buf.length) continue;
+                    const base = path.join(os.tmpdir(), 'tt-' + Date.now() + '-' + sent);
+                    const raw = base + '.mp4';
+                    const out = base + '-h264.mp4';
+                    fs.writeFileSync(raw, buf);
+                    let send = raw;
+                    try {
+                      const args = ['-y', '-i', raw, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out];
+                      await new Promise((res, rej) => execFile(ff, args, { timeout: 180000 }, (e) => e ? rej(e) : res()));
+                      send = out;
+                    } catch (e1) { console.error('[tiktokstalk-ff]', String(e1)); }
+                    const cap = '@' + (j.handle || 'tiktok') + (v.play ? '  ' + num(v.play) + ' views' : '');
+                    await ctx.sendFile(send, { caption: cap });
+                    try { fs.unlinkSync(raw); } catch (e2) {}
+                    try { fs.unlinkSync(out); } catch (e2) {}
+                    sent++;
+                  } catch (e3) {
+                    console.error('[tiktokstalk-video]', String(e3));
+                  }
+                }
+              } catch (e4) {
+                console.error('[tiktokstalk-video] outer', String(e4));
+              }
               return;
             }
           } catch (e) {
