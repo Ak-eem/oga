@@ -143,6 +143,7 @@ module.exports = [
         let profile;
         let viaYtdlp = false;
         let isPrivate = false;
+        let formerly = null;
         const lookupErrors = [];
         let fetchFailed = false;
 
@@ -154,14 +155,25 @@ module.exports = [
           try {
             const r = await tiktok.lookupProfile(c);
             if (r.status === 'notfound') continue;
-            profile = r.profile;
-            isPrivate = r.status === 'private';
+            // Handle still exists, but is it still the person we knew? If a
+            // stranger has taken it over, follow the original instead.
+            const moved = await tiktok.findRenamed(c, r.profile.id);
+            profile = moved || r.profile;
+            isPrivate = moved ? moved.isPrivate : r.status === 'private';
+            formerly = moved ? c : null;
             break;
           } catch (e0) {
             unsure.push(c);
             lookupErrors.push(`${c}: tiktok.com: ${e0.message}`);
           }
         }
+        // A handle nobody holds now: if we knew it before, they renamed — go
+        // and find where they went.
+        for (const c of profile ? [] : candidates) {
+          const moved = await tiktok.findRenamed(c);
+          if (moved) { profile = moved; isPrivate = moved.isPrivate; formerly = c; break; }
+        }
+
         // A name, or a handle that doesn't exist: look for the closest real profile.
         if (!profile && !unsure.length) {
           const { best, failed } = await tiktok.findProfiles(query);
@@ -236,9 +248,11 @@ module.exports = [
           if (!profile) throw new Error(`${lookupErrors.join('; ')}; yt-dlp: ${ytdlpErrors.join('; ')}`);
         }
         const p = profile;
+        tiktok.remember(p);
         const card =
           `🕵️ *TikTok — @${p.unique_id}*${p.verified ? ' ✔️' : ''}${viaYtdlp ? ' (via yt-dlp)' : ''}\n` +
           `${p.nickname ? `*${p.nickname}*\n` : ''}` +
+          `${formerly ? `_(used to be @${formerly})_\n` : ''}` +
           `\n👥 Followers: *${fmtOpt(p.follower_count)}*` +
           `\n➡️ Following: *${fmtOpt(p.following_count)}*` +
           `\n❤️ Likes: *${fmtOpt(p.heart_count)}*` +

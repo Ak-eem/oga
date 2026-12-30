@@ -2,6 +2,7 @@
 // embeds the profile as JSON, and says plainly when a handle does not exist,
 // which the third-party APIs can't tell apart from being blocked.
 const web = require('./web');
+const db = require('./db');
 
 const NOT_FOUND = 10221;
 const PRIVATE = 10222;
@@ -29,6 +30,9 @@ async function lookupOnce(handle) {
   return {
     status: detail.statusCode === PRIVATE || u.privateAccount ? 'private' : 'ok',
     profile: {
+      // Never changes, even when they change their username — this is what
+      // lets us recognise someone again after a rename.
+      id: u.id || null,
       unique_id: u.uniqueId,
       nickname: u.nickname || '',
       verified: !!u.verified,
@@ -129,4 +133,44 @@ async function findProfiles(name) {
   return { matches, best: matches.find((p) => p.match >= MIN_MATCH) || null, failed };
 }
 
-module.exports = { lookupProfile, findProfiles, guessHandles, similarity, rank, MIN_MATCH };
+// --- Remembering who we've seen ----------------------------------------------
+// TikTok releases an old username the moment someone changes it, and never
+// forwards it, so a handle alone is no way to find a person again. What we can
+// do is note who we've already looked up, and then recognise them by the
+// permanent id no matter what they call themselves now.
+const MEMORY_KEY = 'tiktokSeen';
+const MEMORY_MAX = 400;
+
+function remember(p) {
+  if (!p || !p.id || !p.unique_id) return;
+  const seen = db.setting(MEMORY_KEY) || {};
+  seen[String(p.unique_id).toLowerCase()] = {
+    id: String(p.id), nickname: p.nickname || '', at: Date.now(),
+  };
+  const keys = Object.keys(seen);
+  if (keys.length > MEMORY_MAX) {
+    keys.sort((a, b) => (seen[a].at || 0) - (seen[b].at || 0))
+      .slice(0, keys.length - MEMORY_MAX).forEach((k) => delete seen[k]);
+  }
+  db.setting(MEMORY_KEY, seen);
+}
+
+const recall = (handle) => (db.setting(MEMORY_KEY) || {})[String(handle || '').toLowerCase()] || null;
+
+// Someone we knew under this handle, who is now gone from it or replaced by a
+// stranger: look for them under the name they used, and only accept a profile
+// whose permanent id is the one we recorded. So it is really them, or nothing.
+// Costs nothing when we never saw the handle, or when it is still theirs.
+async function findRenamed(handle, currentId = null) {
+  const old = recall(handle);
+  if (!old || !old.nickname) return null;
+  if (currentId && String(currentId) === old.id) return null; // still the same person
+  const { matches } = await findProfiles(old.nickname);
+  const them = matches.find((p) => String(p.id) === old.id);
+  return them ? { ...them, formerly: String(handle) } : null;
+}
+
+module.exports = {
+  lookupProfile, findProfiles, guessHandles, similarity, rank, MIN_MATCH,
+  remember, recall, findRenamed,
+};
