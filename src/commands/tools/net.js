@@ -49,20 +49,38 @@ module.exports = [
     async run(ctx) {
       const body = (ctx.body || '').trim();
       if (!body) return ctx.reply(`Give an artist and title:\n${ctx.prefix}lyrics adele - hello`);
-      if (!body.includes('-')) return ctx.reply(`Use the format *artist - title*:\n${ctx.prefix}lyrics coldplay - yellow`);
-      const [artist, ...rest] = body.split('-');
-      const title = rest.join('-').trim();
+      const m = body.match(/^(.+?)\s*-\s*(.+)$/);
+      if (!m) return ctx.reply(`Use the format *artist - title*:\n${ctx.prefix}lyrics coldplay - yellow`);
+      const artist = m[1].trim();
+      const title = m[2].trim();
+      if (!artist || !title) return ctx.reply(`Use the format *artist - title*:\n${ctx.prefix}lyrics coldplay - yellow`);
       await ctx.react('🎤');
       try {
-        const d = await web.getJSON(`https://api.lyrics.ovh/v1/${encodeURIComponent(artist.trim())}/${encodeURIComponent(title)}`);
-        const lyr = (d && d.lyrics || '').trim();
-        if (!lyr) { await ctx.react('❌'); return ctx.reply(`No lyrics found for *${artist.trim()} - ${title}*.`); }
+        let lyr = '';
+        let err = null;
+        try {
+          const d = await web.getJSON(`https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`);
+          lyr = ((d && d.lyrics) || '').trim();
+        } catch (e) { err = e; }
+        if (!lyr) {
+          try {
+            const d = await web.getJSON(`https://lrclib.net/api/search?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}`);
+            const hit = (Array.isArray(d) ? d : []).find((r) => r && typeof r.plainLyrics === 'string' && r.plainLyrics.trim());
+            if (hit) lyr = hit.plainLyrics.trim();
+            err = null;
+          } catch (e) { err = e; }
+        }
+        if (!lyr) {
+          await ctx.react('❌');
+          if (err) return ctx.reply(`Could not fetch lyrics (${err.message}). Try artist - title.`);
+          return ctx.reply(`No lyrics found for *${artist} - ${title}*.`);
+        }
         await ctx.react('✅');
         const capped = lyr.length > 3500 ? lyr.slice(0, 3500) + '\n\n…(truncated)' : lyr;
-        return ctx.reply(`🎶 *${artist.trim()} — ${title}*\n\n${capped}`);
-      } catch {
+        return ctx.reply(`🎶 *${artist} — ${title}*\n\n${capped}`);
+      } catch (err) {
         await ctx.react('❌');
-        return ctx.reply('Could not fetch lyrics. Check the artist/title spelling.');
+        return ctx.reply(`Could not fetch lyrics (${err.message}). Try artist - title.`);
       }
     },
   },
