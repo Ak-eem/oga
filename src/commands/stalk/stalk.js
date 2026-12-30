@@ -324,11 +324,11 @@ module.exports = [
     cmd.run = async function (ctx) {
       const raw = String(ctx.body !== undefined ? ctx.body : (ctx.args || []).join(' ')).trim().replace(/^@+/, '').trim();
       if (raw) {
-        const cands = [...new Set([raw, raw.replace(/\s+/g, ''), raw.replace(/\s+/g, '_')].filter(Boolean))];
+        const cands = [...new Set([raw, raw.replace(/\s+/g, ''), raw.replace(/\s+/g, '_')].filter((c) => c && !/\s/.test(c)))];
         for (const c of cands) {
           try {
             const j = await web.getJSON(`${BASE}/?handle=${encodeURIComponent(c)}`, { timeout: 15000 });
-            if (j && j.ok === true) {
+            if (j && j.ok === true && (j.nickname || j.followers || j.videosCount)) {
               const lines = [];
               lines.push(`*TikTok — @${j.handle || c}*`);
               if (j.nickname) lines.push(`Name: ${j.nickname}`);
