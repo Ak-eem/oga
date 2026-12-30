@@ -2,6 +2,7 @@
 const web = require('../../core/web');
 const tiktok = require('../../core/tiktok');
 const media = require('../../core/media');
+const search = require('../../core/search');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const config = require('../../../config');
@@ -285,12 +286,18 @@ module.exports = [
     desc: 'GitHub profile: repos, followers, bio',
     usage: 'githubstalk <username>',
     async run(ctx) {
-      const user = (ctx.args[0] || '').replace(/^@/, '').trim();
-      if (!user) return ctx.reply(`Give a GitHub username:\n${ctx.prefix}githubstalk Ak-eem`);
+      const typed = String(ctx.body || '').replace(/^@/, '').trim();
+      if (!typed) return ctx.reply(`Give a GitHub username or name:\n${ctx.prefix}githubstalk Ak-eem`);
       await ctx.react('🔎');
       try {
-        const u = await web.getJSON(`https://api.github.com/users/${encodeURIComponent(user)}`, { headers: { Accept: 'application/vnd.github+json' } });
-        if (!u || !u.login) { await ctx.react('❌'); return ctx.reply(`No GitHub user called *${user}*.`); }
+        const get = (name) => web.getJSON(`https://api.github.com/users/${encodeURIComponent(name)}`, { headers: { Accept: 'application/vnd.github+json' } }).catch(() => null);
+        // A name with spaces is never a username, so go straight to search.
+        let u = /\s/.test(typed) ? null : await get(typed);
+        if (!u || !u.login) {
+          const found = await search.findUsername('github.com', typed);
+          if (found) u = await get(found);
+        }
+        if (!u || !u.login) { await ctx.react('❌'); return ctx.reply(`No GitHub user called *${typed}*.`); }
         const card =
           `🐙 *GitHub — ${u.login}*\n` +
           `${u.name ? `*${u.name}*\n` : ''}` +
@@ -336,11 +343,17 @@ module.exports = [
     name: 'tgstalk', aliases: ['telegramstalk', 'tgcheck'], category: 'stalk',
     desc: 'A public Telegram profile/channel', usage: 'tgstalk <username>',
     async run(ctx) {
-      const user = (ctx.args[0] || '').replace(/^@/, '').replace(/^https?:\/\/t\.me\//, '').trim();
-      if (!user) return ctx.reply(`Give a Telegram username:\n${ctx.prefix}tgstalk durov`);
+      const typed = String(ctx.body || '').replace(/^@/, '').replace(/^https?:\/\/t\.me\//, '').trim();
+      if (!typed) return ctx.reply(`Give a Telegram username or name:\n${ctx.prefix}tgstalk durov`);
       await ctx.react('🔎');
       try {
-        const html = await web.getText(`https://t.me/${encodeURIComponent(user)}`, { timeout: 15000 });
+        let user = typed;
+        if (/\s/.test(typed)) user = (await search.findUsername('t.me', typed)) || typed;
+        let html = await web.getText(`https://t.me/${encodeURIComponent(user)}`, { timeout: 15000 });
+        if (!/og:title/.test(html)) {
+          const found = await search.findUsername('t.me', typed);
+          if (found && found !== user) { user = found; html = await web.getText(`https://t.me/${encodeURIComponent(user)}`, { timeout: 15000 }); }
+        }
         const pick = (re) => { const m = html.match(re); return m ? m[1].replace(/&amp;/g, '&').replace(/&#039;/g, "'").trim() : ''; };
         const title = pick(/<meta property="og:title" content="([^"]+)"/i);
         const desc = pick(/<meta property="og:description" content="([^"]*)"/i);
@@ -357,11 +370,16 @@ module.exports = [
     name: 'igstalk', aliases: ['instastalk', 'instagramstalk'], category: 'stalk',
     desc: 'A public Instagram profile', usage: 'igstalk <username>',
     async run(ctx) {
-      const user = (ctx.args[0] || '').replace(/^@/, '').trim();
-      if (!user) return ctx.reply(`Give an Instagram username:\n${ctx.prefix}igstalk natgeo`);
+      const typed = String(ctx.body || '').replace(/^@/, '').trim();
+      if (!typed) return ctx.reply(`Give an Instagram username or name:\n${ctx.prefix}igstalk natgeo`);
       await ctx.react('🔎');
       try {
-        const d = await web.getJSON(`https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(user)}`, { timeout: 12000, headers: { 'x-ig-app-id': '936619743392459' } });
+        const get = (name) => web.getJSON(`https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(name)}`, { timeout: 12000, headers: { 'x-ig-app-id': '936619743392459' } }).catch(() => null);
+        let d = /\s/.test(typed) ? null : await get(typed);
+        if (!(d && d.data && d.data.user)) {
+          const found = await search.findUsername('instagram.com', typed);
+          if (found) d = await get(found);
+        }
         const u = d && d.data && d.data.user;
         if (!u) throw new Error('no user');
         const card =
@@ -373,16 +391,18 @@ module.exports = [
         const pic = u.profile_pic_url_hd || u.profile_pic_url;
         if (pic) { try { const buf = await web.getBuffer(pic); await ctx.bot.sendMedia(ctx.chatId, { buffer: buf, mimetype: 'image/jpeg' }, { caption: card }); await ctx.react('✅'); return; } catch {} }
         await ctx.reply(card); await ctx.react('✅');
-      } catch { await ctx.react('❌'); return ctx.reply(`Couldn't fetch *@${user}* — Instagram often blocks this without a logged-in token. Try again later.`); }
+      } catch { await ctx.react('❌'); return ctx.reply(`Couldn't fetch *${typed}* — Instagram often blocks this without a logged-in token. Try again later.`); }
     },
   },
   {
     name: 'xstalk', aliases: ['twitterstalk', 'twstalk'], category: 'stalk',
     desc: 'A Twitter/X avatar + link', usage: 'xstalk <username>',
     async run(ctx) {
-      const user = (ctx.args[0] || '').replace(/^@/, '').trim();
-      if (!user) return ctx.reply(`Give an X/Twitter username:\n${ctx.prefix}xstalk nasa`);
+      const typed = String(ctx.body || '').replace(/^@/, '').trim();
+      if (!typed) return ctx.reply(`Give an X/Twitter username or name:\n${ctx.prefix}xstalk nasa`);
       await ctx.react('🔎');
+      let user = typed;
+      if (/\s/.test(typed)) user = (await search.findUsername('x.com', typed)) || (await search.findUsername('twitter.com', typed)) || typed;
       const card = `🕵️ *Twitter/X — @${user}*\n🔗 https://x.com/${user}\n\n_(Full follower stats need a paid X API; here's the avatar + link.)_`;
       try {
         const buf = await web.getBuffer(`https://unavatar.io/twitter/${encodeURIComponent(user)}?fallback=false`, { timeout: 10000 });

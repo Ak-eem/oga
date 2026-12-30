@@ -29,4 +29,30 @@ async function webSearch(query, { count = 8 } = {}) {
   }
 }
 
-module.exports = { webSearch, configured };
+// Paths on each site that look like a username but aren't one.
+const NOT_A_USER = {
+  'instagram.com': ['p', 'reel', 'reels', 'explore', 'accounts', 'stories', 'tv', 'direct'],
+  'x.com': ['i', 'home', 'search', 'hashtag', 'explore', 'settings', 'intent'],
+  'twitter.com': ['i', 'home', 'search', 'hashtag', 'explore', 'settings', 'intent'],
+  't.me': ['s', 'joinchat', 'share', 'proxy', 'addstickers'],
+  'github.com': ['orgs', 'topics', 'features', 'about', 'pricing', 'search', 'collections',
+    'sponsors', 'marketplace', 'explore', 'login', 'join', 'settings', 'apps'],
+  'tiktok.com': ['tag', 'music', 'discover', 'foryou', 'explore', 'live', 'upload'],
+};
+
+// The username a web search gives first for a name on one site, or null.
+// The first result is nearly always the person meant, which is why this beats
+// guessing. Returns null when search is off or finds nothing usable.
+async function findUsername(site, name) {
+  if (!name) return null;
+  const skip = NOT_A_USER[site] || [];
+  const re = new RegExp(site.replace(/\./g, '\\.') + '\\/@?([A-Za-z0-9._-]{2,30})', 'i');
+  for (const hit of await webSearch(`${name} site:${site}`)) {
+    const m = String(hit.link).match(re);
+    const user = m && m[1].replace(/[.\-_]+$/, '');
+    if (user && !skip.includes(user.toLowerCase())) return user;
+  }
+  return null;
+}
+
+module.exports = { webSearch, findUsername, configured };
