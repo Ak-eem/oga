@@ -75,8 +75,8 @@ function ytdlpProfile(user) {
 module.exports = [
   {
     name: 'tiktokstalk', aliases: ['ttstalk', 'tiktokprofile'], category: 'stalk',
-    desc: 'TikTok profile: followers, following, likes, bio + a few videos',
-    usage: 'tiktokstalk <username>',
+    desc: 'TikTok profile picture with followers, following, likes, videos and bio',
+    usage: 'tiktokstalk <username or name>',
     async run(ctx) {
       const query = String(ctx.body !== undefined ? ctx.body : (ctx.args || []).join(' ')).trim();
       const candidates = handleCandidates(query);
@@ -85,7 +85,6 @@ module.exports = [
       try {
         let profile;
         let viaYtdlp = false;
-        let user = candidates[0];
         let isPrivate = false;
         const lookupErrors = [];
         let fetchFailed = false;
@@ -93,12 +92,11 @@ module.exports = [
         // TikTok's own page first: full stats, and the only source that can say
         // for certain that a handle doesn't exist.
         const unsure = [];
-        for (const c of candidates) {
+        const isName = /\s/.test(query); // handles can't contain spaces
+        for (const c of isName ? [] : candidates) {
           try {
-            const known = ctx.ttResolved; // already fetched by the name search
-            const r = known ? { status: known.isPrivate ? 'private' : 'ok', profile: known } : await tiktok.lookupProfile(c);
+            const r = await tiktok.lookupProfile(c);
             if (r.status === 'notfound') continue;
-            user = c;
             profile = r.profile;
             isPrivate = r.status === 'private';
             break;
@@ -107,16 +105,18 @@ module.exports = [
             lookupErrors.push(`${c}: tiktok.com: ${e0.message}`);
           }
         }
+        // A name, or a handle that doesn't exist: look for the closest real profile.
         if (!profile && !unsure.length) {
-          // Misspelled? Go to the closest real profile, if one is close enough.
-          if (!ctx.ttResolved) {
-            const { matches } = await tiktok.findProfiles(query);
-            const best = matches.find((p) => p.match >= 0.6);
-            if (best) {
-              await ctx.reply(`No *@${candidates[0]}* on TikTok. Closest match: *@${best.unique_id}*`);
-              return module.exports.find((c) => c.name === 'tiktokstalk').run({ ...ctx, body: best.unique_id, ttResolved: best });
-            }
+          const { matches, failed } = await tiktok.findProfiles(query);
+          const best = isName ? matches[0] : matches.find((m) => m.match >= 0.6);
+          if (best) {
+            profile = best;
+            isPrivate = best.isPrivate;
+          } else if (isName && failed) {
+            unsure.push(...candidates);
           }
+        }
+        if (!profile && !unsure.length) {
           await ctx.react('❌');
           return ctx.reply(`No TikTok profile called *@${candidates.join('* or *@')}*. Check the spelling.`);
         }
@@ -130,7 +130,6 @@ module.exports = [
               lookupErrors.push(`${c}: no user (code ${info && info.code}${info && info.msg ? `, ${info.msg}` : ''})`);
               continue;
             }
-            user = c;
             const u = info.data.user, s = info.data.stats || {};
             profile = {
               unique_id: u.uniqueId || c,
@@ -161,7 +160,6 @@ module.exports = [
               const j = await ytdlpProfile(c);
               // Without a follower count this is just the handle echoed back, not a profile.
               if (j.channel_follower_count == null) throw new Error('no profile stats');
-              user = c;
               profile = {
                 unique_id: c,
                 nickname: j.uploader || j.title || j.channel || c,
@@ -190,8 +188,7 @@ module.exports = [
           `\n❤️ Likes: *${fmtOpt(p.heart_count)}*` +
           `\n🎬 Videos: *${fmtOpt(p.video_count)}*` +
           `${isPrivate ? '\n🔒 Private account' : ''}` +
-          `${p.signature ? `\n\n📝 ${p.signature}` : ''}` +
-          `\n\n🔗 https://tiktok.com/@${p.unique_id}`;
+          `${p.signature ? `\n\n📝 ${p.signature}` : ''}`;
 
         let sentCard = false;
         if (p.avatar) {
@@ -199,31 +196,6 @@ module.exports = [
         }
         if (!sentCard) await ctx.reply(card);
 
-        if (isPrivate || p.video_count === 0) { await ctx.react('✅'); return; } // nothing to pull
-
-        // a few recent videos (best-effort, size-capped)
-        try {
-          const posts = await tikwm(`/api/user/posts?unique_id=${encodeURIComponent(user)}&count=6`);
-          const vids = (posts && posts.data && posts.data.videos) || [];
-          let sent = 0;
-          for (const v of vids) {
-            if (sent >= 3) break;
-            const url = abs(TIKWM, v.play || v.wmplay);
-            if (!url) continue;
-            try {
-              const buf = await web.getBuffer(url, { timeout: 30000 });
-              if (buf.length > 45 * 1024 * 1024) continue; // skip oversize
-              const cap = `🎬 ${v.title ? v.title.slice(0, 80) : 'video'}\n▸ ${fmt(v.play_count)} plays · ❤️ ${fmt(v.digg_count)}`;
-              await ctx.bot.sendMedia(ctx.chatId, { buffer: buf, mimetype: 'video/mp4', filename: 'tiktok.mp4' }, { caption: cap });
-              sent++;
-            } catch {}
-          }
-          if (!sent) console.error('[tiktokstalk-] no videos:', posts && posts.code, posts && posts.msg);
-          if (!sent) await ctx.reply('_(Profile loaded, but I couldn\'t pull videos right now.)_');
-        } catch (e) {
-          console.error('[tiktokstalk] posts:', e.message);
-          await ctx.reply('_(Profile loaded, but I couldn\'t pull videos right now.)_');
-        }
         await ctx.react('✅');
       } catch (e) {
         console.error('[tiktokstalk-]', e.message);
@@ -344,117 +316,3 @@ module.exports = [
     },
   },
 ];
-
-/* tiktokstalk-worker-v1 */
-(function () {
-  try {
-    const web = require('../../core/web');
-    const tiktok = require('../../core/tiktok');
-    const BASE = (process.env.TT_WORKER_BASE || 'https://proud-union-6a16.akeemganikale10.workers.dev').replace(/\/+$/, '');
-    const list = Array.isArray(module.exports) ? module.exports : [module.exports];
-    const cmd = list.find((c) => c && c.name === 'tiktokstalk');
-    if (!cmd || typeof cmd.run !== 'function' || cmd.__workerWrapped) return;
-    const origRun = cmd.run;
-    cmd.__workerWrapped = true;
-    const num = (n) => {
-      if (n === null || n === undefined || n === '') return null;
-      n = Number(n);
-      if (!isFinite(n)) return null;
-      if (n >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
-      if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-      if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K';
-      return String(n);
-    };
-    cmd.run = async function (ctx) {
-      let raw = String(ctx.body !== undefined ? ctx.body : (ctx.args || []).join(' ')).trim().replace(/^@+/, '').trim();
-      // A space means it's a name, not a handle: find the person first.
-      if (/\s/.test(raw)) {
-        await ctx.react('🔎');
-        const { matches, failed } = await tiktok.findProfiles(raw);
-        if (matches.length) {
-          const others = matches.slice(1, 4).map((p) => '@' + p.unique_id);
-          if (others.length) await ctx.reply(`Going with *@${matches[0].unique_id}*. Not them? Try: ${others.join(', ')}`);
-          raw = matches[0].unique_id;
-          ctx = { ...ctx, body: raw, ttResolved: matches[0] };
-        } else if (!failed) {
-          await ctx.react('❌');
-          return ctx.reply(`No TikTok profile found for *${raw}*. If you know the exact username, try that.`);
-        }
-      }
-      if (raw) {
-        for (const c of /\s/.test(raw) ? [] : [raw]) {
-          try {
-            const j = await web.getJSON(`${BASE}/?handle=${encodeURIComponent(c)}`, { timeout: 15000 });
-            if (j && j.ok === true && (j.nickname || j.followers || j.videosCount)) {
-              const lines = [];
-              lines.push(`*TikTok — @${j.handle || c}*`);
-              if (j.nickname) lines.push(`Name: ${j.nickname}`);
-              const f = num(j.followers);
-              if (f !== null) lines.push(`Followers: ${f}`);
-              const vc = num(j.videosCount);
-              if (vc !== null) lines.push(`Videos: ${vc}`);
-              const vids = Array.isArray(j.videos) ? j.videos : [];
-              if (vids.length) {
-                lines.push('');
-                lines.push('Recent videos:');
-                vids.slice(0, 5).forEach((v, i) => {
-                  const d = String(v.desc || '').replace(/\s+/g, ' ').trim().slice(0, 60) || '(no caption)';
-                  const bits = [];
-                  const p = num(v.play); if (p !== null) bits.push(`${p} views`);
-                  const l = num(v.likes); if (l !== null) bits.push(`${l} likes`);
-                  lines.push(`${i + 1}. ${d}${bits.length ? ' — ' + bits.join(' — ') : ''}`);
-                  if (v.url) lines.push(`   ${v.url}`);
-                });
-              }
-              await ctx.reply(lines.join('\n'));
-              if (typeof ctx.react === 'function') { try { await ctx.react('✅'); } catch (e) {} }
-
-              try {
-                const os = require('os');
-                const fs = require('fs');
-                const path = require('path');
-                const { execFile } = require('child_process');
-                let ff = 'ffmpeg';
-                try { ff = require('../../../config').bin.ffmpeg || 'ffmpeg'; } catch (e0) {}
-                let sent = 0;
-                for (const v of vids.slice(0, 5)) {
-                  if (!v || !v.src) continue;
-                  try {
-                    const buf = await web.getBuffer(v.src);
-                    if (!buf || !buf.length) continue;
-                    const base = path.join(os.tmpdir(), 'tt-' + Date.now() + '-' + sent);
-                    const raw = base + '.mp4';
-                    const out = base + '-h264.mp4';
-                    fs.writeFileSync(raw, buf);
-                    let send = raw;
-                    try {
-                      const args = ['-y', '-i', raw, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out];
-                      await new Promise((res, rej) => execFile(ff, args, { timeout: 180000 }, (e) => e ? rej(e) : res()));
-                      send = out;
-                    } catch (e1) { console.error('[tiktokstalk-ff]', String(e1)); }
-                    const cap = '@' + (j.handle || 'tiktok') + (v.play ? '  ' + num(v.play) + ' views' : '');
-                    await ctx.sendFile(send, { caption: cap });
-                    try { fs.unlinkSync(raw); } catch (e2) {}
-                    try { fs.unlinkSync(out); } catch (e2) {}
-                    sent++;
-                  } catch (e3) {
-                    console.error('[tiktokstalk-video]', String(e3));
-                  }
-                }
-              } catch (e4) {
-                console.error('[tiktokstalk-video] outer', String(e4));
-              }
-              return;
-            }
-          } catch (e) {
-            console.error('[tiktokstalk-worker]', c, e && e.message ? e.message : e);
-          }
-        }
-      }
-      return origRun(ctx);
-    };
-  } catch (e) {
-    console.error('[tiktokstalk-worker] patch failed', e);
-  }
-})();
-
