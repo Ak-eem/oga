@@ -19,8 +19,21 @@ const bot = new Bot({
   id,
   pairNumber: number,
   onReady: () => {
-    console.log('\n✅ Linked! Session saved under auth/' + id + '. You can close this and run "Start bot.cmd".');
+    console.log('\n✓ Linked! Session saved under auth/' + id + '. You can close this and run "Start bot.cmd".');
     setTimeout(() => process.exit(0), 2500);
   },
 });
 bot.start().catch((e) => { console.error('Link failed:', e.message); process.exit(1); });
+
+// The bot stores the pairing code on bot.pairCode instead of printing it.
+let printed = false;
+const printCode = (code) => {
+  if (printed || !code) return;
+  printed = true;
+  console.log('\nPairing code: ' + code);
+  console.log('On the phone: WhatsApp > Linked devices > Link a device >');
+  console.log('  "Link with phone number instead" > type the code above.');
+  clearInterval(poll);
+};
+const poll = setInterval(() => printCode(bot.pairCode), 250);
+setTimeout(() => clearInterval(poll), 20000);
