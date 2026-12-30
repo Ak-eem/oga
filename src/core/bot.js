@@ -5,7 +5,6 @@
 const fs = require('fs');
 const path = require('path');
 const pino = require('pino');
-const qrterm = require('qrcode-terminal');
 const baileys = require('@whiskeysockets/baileys');
 const config = require('../../config');
 const db = require('./db');
@@ -34,8 +33,8 @@ const ANTIBAN_CONFIG = {
   maxPerDay: 1200,
   minDelayMs: 1200,
   maxDelayMs: 4000,
-  warmupDays: 0,                   // no warm-up ramp (established numbers)
-  autoPauseAt: 'critical',         // only pause sends if risk hits critical
+  warmupDays: 0,                      // no warm-up ramp (established numbers)
+  autoPauseAt: 'critical',            // only pause sends if risk hits critical
   logging: false,
   // baileys-antiban keys identical-message detection on
   // content?.text || content?.caption || content?.image?.caption || '' —
@@ -50,6 +49,10 @@ const ANTIBAN_WRAP_OPTS = {
 };
 
 const AUTH_ROOT = path.join(__dirname, '..', '..', 'auth');
+
+// The temporary login page is process-wide: at most one at a time, started on
+// demand by whichever bot needs linking (see _startLogin).
+let loginPage = null;
 
 class Bot {
   constructor({ id = 'main', registry, pairNumber = null,
@@ -67,13 +70,17 @@ class Bot {
     this.onPhoneShare = onPhoneShare;
 
     this.ready = false;
-    this.me = null;            // full jid of this account
+    this.me = null;             // full jid of this account
     // live history-sync status for the dashboard progress bar
     this.sync = { active: false, progress: null, chats: 0, messages: 0, at: 0 };
     this._syncIdle = null;
     this.sock = null;
-    this.client = null;        // alias of sock (ctx compatibility)
+    this.client = null;         // alias of sock (ctx compatibility)
     this._pairAsked = false;
+    this._login = null;           // handle to the temp login page, if this bot started it
+    this._lastQR = null;          // last QR string from WhatsApp (never printed)
+    this.pairCode = null;         // last pairing code (never printed)
+    this.loginState = 'starting'; // starting | qr | pair | ready
     this._reconnects = 0;
     this._lastOwnerActive = Date.now();
     this._botMsgIds = new Set();
@@ -84,6 +91,7 @@ class Bot {
   async start() { return this._connect(); }
 
   async _connect() {
+    this._pairAsked = false; // at most one pairing-code request per new socket
     const dir = path.join(AUTH_ROOT, this.id);
     fs.mkdirSync(dir, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(dir);
@@ -170,25 +178,71 @@ class Bot {
     }
 
     // Link by phone-number pairing code instead of QR, if a number was given
-    // and this account isn't registered yet.
-    if (this.pairNumber && !state.creds.registered && !this._pairAsked) {
+    // (PAIR_PHONE env or the constructor arg) and this account isn't registered
+    // yet. The code is only stored for the dashboard — it is never printed.
+    const phone = this._pairPhone();
+    if (phone && !state.creds.registered && !this._pairAsked) {
       this._pairAsked = true;
-      setTimeout(async () => {
-        try {
-          const code = await sock.requestPairingCode(this.pairNumber);
-          const pretty = code && code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
-          console.log(`\n[${this.id}] LINK WITH NUMBER (no QR needed)`);
-          console.log(`  On the phone: WhatsApp > Linked devices > Link a device > "Link with phone number instead"`);
-          console.log(`  Enter this code:   >>>  ${pretty}  <<<`);
-          console.log(`  (expires in ~2 min; a fresh one prints if it runs out)\n`);
-          if (this.onPair) this.onPair(this.id, pretty);
-        } catch (e) {
-          console.error(`[${this.id}] pairing code failed (${e.message}); a QR will show instead.`);
-          this.pairNumber = null;
-        }
-      }, 3000);
+      setTimeout(() => this.requestPairCode(phone).catch((e) => {
+        console.error(`[${this.id}] pairing code failed (${e.message})`);
+      }), 3000);
     }
     return sock;
+  }
+
+  // Phone number to request a pairing code for: PAIR_PHONE wins over the
+  // constructor arg. Digits only; null when neither is set.
+  _pairPhone() {
+    const raw = process.env.PAIR_PHONE || this.pairNumber;
+    const num = raw ? String(raw).replace(/\D/g, '') : '';
+    return num || null;
+  }
+
+  // Ask WhatsApp for a pairing code and keep it on the instance for the login
+  // page. The code itself is never logged.
+  async requestPairCode(phone) {
+    const num = String(phone || '').replace(/\D/g, '');
+    if (!num) throw new Error('phone number required');
+    if (!this.sock) throw new Error('socket not ready');
+    this._pairAsked = true;
+    const code = await this.sock.requestPairingCode(num);
+    this.pairCode = code && code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+    this.loginState = 'pair';
+    this._startLogin();
+    console.log(`[${this.id}] Pairing code requested — open the dashboard`);
+    if (this.onPair) this.onPair(this.id, this.pairCode);
+    return this.pairCode;
+  }
+
+  // Start the temporary login page (src/login.js) when DASHBOARD_TOKEN is set.
+  // At most one page per process; returns the handle, or null when disabled or
+  // when it could not start. Never throws.
+  _startLogin() {
+    if (loginPage) return loginPage;
+    if (!process.env.DASHBOARD_TOKEN) return null;
+    try {
+      const { startLogin } = require('../login');
+      loginPage = startLogin({
+        bot: this,
+        port: process.env.PORT || 3000,
+        token: process.env.DASHBOARD_TOKEN,
+      });
+      this._login = loginPage;
+    } catch (e) {
+      loginPage = null;
+      this._login = null;
+      console.error(`[${this.id}] login page failed to start (${e.message}) — continuing without it`);
+    }
+    return this._login;
+  }
+
+  // Close the login page this bot started (e.g. once the account links) and
+  // clear the process-wide handle.
+  _closeLogin(why) {
+    if (!this._login) return;
+    try { this._login.close(why); } catch {}
+    if (loginPage === this._login) loginPage = null;
+    this._login = null;
   }
 
   _wire(sock) {
@@ -230,19 +284,27 @@ class Bot {
     const { connection, lastDisconnect, qr } = u;
 
     if (qr && !this.pairNumber) {
-      console.log(`\n[${this.id}] Scan this QR in WhatsApp > Linked devices:\n`);
-      qrterm.generate(qr, { small: true });
-      if (this.onQR) this.onQR(this.id, qr);
+      // A QR is never printed to the terminal — it is only stored for the login
+      // page. Dedupe by QR string so repeated events don't log in a loop.
+      if (qr !== this._lastQR) {
+        this._lastQR = qr;
+        this.loginState = 'qr';
+        console.log(`[${this.id}] Login required — open the dashboard`);
+        if (this.onQR) this.onQR(this.id, qr);
+      }
+      this._startLogin();
     }
 
     if (connection === 'open') {
       this.ready = true;
+      this.loginState = 'ready';
       this._reconnects = 0;
+      this._closeLogin('linked');
       this.me = this.sock.user && this.sock.user.id
         ? jidNormalizedUser(this.sock.user.id) : null;
       // The account that actually got linked is always the real owner, no
       // matter what .env says — this stops a stale/shared .env from naming
-      // someone who isn't linked to THIS bot as its owner.
+      // someone who isn't linked to THIS bot as its own owner.
       if (this.me) config.owner = this.me.split('@')[0].split(':')[0];
       console.log(`[${this.id}] ready as ${this.me}`);
       if (this.ghost) this._applyGhost();
