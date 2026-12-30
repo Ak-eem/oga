@@ -1,5 +1,6 @@
 // "Stalk" commands: pull a public profile + a few posts for a username.
 const web = require('../../core/web');
+const tiktok = require('../../core/tiktok');
 const { execFile } = require('child_process');
 const config = require('../../../config');
 
@@ -29,11 +30,11 @@ const hostOf = (base) => {
 };
 
 // TikTok handles cannot contain spaces, so "chioma naledi" is likely a display name whose
-// handle is @chiomanaledi. Try the query as typed, then spaces stripped, then spaces -> "_".
+// handle is @chiomanaledi. Try spaces stripped, then spaces -> "_".
 function handleCandidates(query) {
   const q = String(query || '').trim().replace(/^@+/, '').trim();
   if (!q) return [];
-  const out = [q, q.replace(/\s+/g, ''), q.replace(/\s+/g, '_')];
+  const out = [q.replace(/\s+/g, ''), q.replace(/\s+/g, '_')];
   return [...new Set(out.filter(Boolean))];
 }
 
@@ -85,9 +86,43 @@ module.exports = [
         let profile;
         let viaYtdlp = false;
         let user = candidates[0];
+        let isPrivate = false;
         const lookupErrors = [];
         let fetchFailed = false;
+
+        // TikTok's own page first: full stats, and the only source that can say
+        // for certain that a handle doesn't exist.
+        const unsure = [];
         for (const c of candidates) {
+          try {
+            const known = ctx.ttResolved; // already fetched by the name search
+            const r = known ? { status: known.isPrivate ? 'private' : 'ok', profile: known } : await tiktok.lookupProfile(c);
+            if (r.status === 'notfound') continue;
+            user = c;
+            profile = r.profile;
+            isPrivate = r.status === 'private';
+            break;
+          } catch (e0) {
+            unsure.push(c);
+            lookupErrors.push(`${c}: tiktok.com: ${e0.message}`);
+          }
+        }
+        if (!profile && !unsure.length) {
+          // Misspelled? Go to the closest real profile, if one is close enough.
+          if (!ctx.ttResolved) {
+            const { matches } = await tiktok.findProfiles(query);
+            const best = matches.find((p) => p.match >= 0.6);
+            if (best) {
+              await ctx.reply(`No *@${candidates[0]}* on TikTok. Closest match: *@${best.unique_id}*`);
+              return module.exports.find((c) => c.name === 'tiktokstalk').run({ ...ctx, body: best.unique_id, ttResolved: best });
+            }
+          }
+          await ctx.react('❌');
+          return ctx.reply(`No TikTok profile called *@${candidates.join('* or *@')}*. Check the spelling.`);
+        }
+
+        // Only handles TikTok gave no clear answer for go to the fallbacks.
+        for (const c of profile ? [] : unsure) {
           try {
             const info = await tikwm(`/api/user/info?unique_id=${encodeURIComponent(c)}`);
             if (!info || info.code !== 0 || !info.data || !info.data.user) {
@@ -121,9 +156,11 @@ module.exports = [
         if (!profile) {
           // Every TikWM base failed — fall back to yt-dlp, trying the same handle candidates.
           const ytdlpErrors = [];
-          for (const c of candidates) {
+          for (const c of unsure) {
             try {
               const j = await ytdlpProfile(c);
+              // Without a follower count this is just the handle echoed back, not a profile.
+              if (j.channel_follower_count == null) throw new Error('no profile stats');
               user = c;
               profile = {
                 unique_id: c,
@@ -152,6 +189,7 @@ module.exports = [
           `\n➡️ Following: *${fmtOpt(p.following_count)}*` +
           `\n❤️ Likes: *${fmtOpt(p.heart_count)}*` +
           `\n🎬 Videos: *${fmtOpt(p.video_count)}*` +
+          `${isPrivate ? '\n🔒 Private account' : ''}` +
           `${p.signature ? `\n\n📝 ${p.signature}` : ''}` +
           `\n\n🔗 https://tiktok.com/@${p.unique_id}`;
 
@@ -160,6 +198,8 @@ module.exports = [
           try { const buf = await web.getBuffer(p.avatar); await ctx.bot.sendMedia(ctx.chatId, { buffer: buf, mimetype: 'image/jpeg' }, { caption: card }); sentCard = true; } catch {}
         }
         if (!sentCard) await ctx.reply(card);
+
+        if (isPrivate || p.video_count === 0) { await ctx.react('✅'); return; } // nothing to pull
 
         // a few recent videos (best-effort, size-capped)
         try {
@@ -180,12 +220,15 @@ module.exports = [
           }
           if (!sent) console.error('[tiktokstalk-] no videos:', posts && posts.code, posts && posts.msg);
           if (!sent) await ctx.reply('_(Profile loaded, but I couldn\'t pull videos right now.)_');
-        } catch (e) { console.error('[tiktokstalk] posts:', e.message); }
+        } catch (e) {
+          console.error('[tiktokstalk] posts:', e.message);
+          await ctx.reply('_(Profile loaded, but I couldn\'t pull videos right now.)_');
+        }
         await ctx.react('✅');
       } catch (e) {
         console.error('[tiktokstalk-]', e.message);
         await ctx.react('❌');
-        return ctx.reply(`TikTok lookup failed — ${e.message}`);
+        return ctx.reply('TikTok is not answering right now, so I could not check that profile. Try again shortly.');
       }
     },
   },
@@ -306,6 +349,7 @@ module.exports = [
 (function () {
   try {
     const web = require('../../core/web');
+    const tiktok = require('../../core/tiktok');
     const BASE = (process.env.TT_WORKER_BASE || 'https://proud-union-6a16.akeemganikale10.workers.dev').replace(/\/+$/, '');
     const list = Array.isArray(module.exports) ? module.exports : [module.exports];
     const cmd = list.find((c) => c && c.name === 'tiktokstalk');
@@ -322,10 +366,23 @@ module.exports = [
       return String(n);
     };
     cmd.run = async function (ctx) {
-      const raw = String(ctx.body !== undefined ? ctx.body : (ctx.args || []).join(' ')).trim().replace(/^@+/, '').trim();
+      let raw = String(ctx.body !== undefined ? ctx.body : (ctx.args || []).join(' ')).trim().replace(/^@+/, '').trim();
+      // A space means it's a name, not a handle: find the person first.
+      if (/\s/.test(raw)) {
+        await ctx.react('🔎');
+        const { matches, failed } = await tiktok.findProfiles(raw);
+        if (matches.length) {
+          const others = matches.slice(1, 4).map((p) => '@' + p.unique_id);
+          if (others.length) await ctx.reply(`Going with *@${matches[0].unique_id}*. Not them? Try: ${others.join(', ')}`);
+          raw = matches[0].unique_id;
+          ctx = { ...ctx, body: raw, ttResolved: matches[0] };
+        } else if (!failed) {
+          await ctx.react('❌');
+          return ctx.reply(`No TikTok profile found for *${raw}*. If you know the exact username, try that.`);
+        }
+      }
       if (raw) {
-        const cands = [...new Set([raw, raw.replace(/\s+/g, ''), raw.replace(/\s+/g, '_')].filter((c) => c && !/\s/.test(c)))];
-        for (const c of cands) {
+        for (const c of /\s/.test(raw) ? [] : [raw]) {
           try {
             const j = await web.getJSON(`${BASE}/?handle=${encodeURIComponent(c)}`, { timeout: 15000 });
             if (j && j.ok === true && (j.nickname || j.followers || j.videosCount)) {

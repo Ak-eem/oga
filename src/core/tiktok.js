@@ -1,0 +1,113 @@
+// Reads a public profile straight from TikTok's own profile page. The page
+// embeds the profile as JSON, and says plainly when a handle does not exist,
+// which the third-party APIs can't tell apart from being blocked.
+const web = require('./web');
+
+const NOT_FOUND = 10221;
+const PRIVATE = 10222;
+const EMBED = /<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/;
+
+// -> { status: 'ok' | 'private', profile } or { status: 'notfound' }.
+// Throws when TikTok gave no clear answer (blocked, captcha, layout change), so
+// "couldn't check" is never reported as "doesn't exist".
+async function lookupOnce(handle) {
+  const html = await web.getText(`https://www.tiktok.com/@${encodeURIComponent(handle)}`, {
+    timeout: 20000, headers: { 'Accept-Language': 'en-US,en;q=0.9' },
+  });
+  const m = html.match(EMBED);
+  if (!m) throw new Error('TikTok page had no profile data');
+  const scope = JSON.parse(m[1]).__DEFAULT_SCOPE__ || {};
+  const detail = scope['webapp.user-detail'];
+  if (!detail) throw new Error('TikTok page had no profile data');
+  if (detail.statusCode === NOT_FOUND) return { status: 'notfound' };
+
+  const u = detail.userInfo && detail.userInfo.user;
+  if (!u || !u.uniqueId) throw new Error(`TikTok status ${detail.statusCode}`);
+  const s = detail.userInfo.stats || {};
+  // heartCount overflows to a negative number on very big accounts; heart doesn't.
+  const hearts = [s.heart, s.heartCount].filter((n) => Number(n) >= 0);
+  return {
+    status: detail.statusCode === PRIVATE || u.privateAccount ? 'private' : 'ok',
+    profile: {
+      unique_id: u.uniqueId,
+      nickname: u.nickname || '',
+      verified: !!u.verified,
+      follower_count: s.followerCount,
+      following_count: s.followingCount,
+      heart_count: hearts.length ? Math.max(...hearts) : null,
+      video_count: s.videoCount,
+      signature: u.signature || '',
+      avatar: u.avatarLarger || u.avatarMedium || u.avatarThumb || null,
+    },
+  };
+}
+
+// TikTok serves an empty page when asked too fast; a short wait clears it.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function lookupProfile(handle) {
+  try { return await lookupOnce(handle); }
+  catch { await sleep(2000); return lookupOnce(handle); }
+}
+
+// --- Finding someone by name -------------------------------------------------
+// TikTok's search needs a login, so we guess the likely handles, look each one
+// up, and rank the real ones.
+const MAX_GUESSES = 10;
+const AT_ONCE = 2; // more than this and TikTok starts refusing
+
+const plain = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const letters = (s) => plain(s).replace(/[^\p{L}\p{N}]/gu, '');
+
+function guessHandles(name) {
+  const words = plain(name).split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) return [];
+  const joins = (w) => [w.join(''), w.join('_'), w.join('.')];
+  const base = words.join('');
+  const out = [
+    ...joins(words),
+    ...joins(words.map((w) => w.replace(/(.)\1+/g, '$1'))), // "lamee" -> "lame"
+    ...joins([...words].reverse()),
+    `${base}official`, `real${base}`, `${base}_`, `${base}1`,
+  ];
+  return [...new Set(out)].filter((h) => /^[\w.]{2,24}$/.test(h)).slice(0, MAX_GUESSES);
+}
+
+// 1 = same letters, 0 = nothing in common (edit distance over length).
+function similarity(a, b) {
+  a = letters(a); b = letters(b);
+  if (!a || !b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = row;
+  }
+  return 1 - prev[b.length] / Math.max(a.length, b.length);
+}
+
+// -> { matches, failed }: real profiles, best first, each with .match (0-1, how
+// close the display name is). failed counts guesses TikTok gave no answer for.
+async function findProfiles(name) {
+  const queue = guessHandles(name);
+  const matches = [];
+  let failed = 0;
+  const worker = async () => {
+    while (queue.length) {
+      const handle = queue.shift();
+      try {
+        const r = await lookupProfile(handle);
+        if (r.status !== 'notfound') matches.push({ ...r.profile, isPrivate: r.status === 'private', match: similarity(name, r.profile.nickname) });
+      } catch (e) { failed++; console.error('[tiktok] find:', handle, e.message); }
+      await sleep(300);
+    }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, worker));
+  // Display name counts most; a big following lifts the real person over fan pages.
+  const score = (p) => p.match + Math.log10((Number(p.follower_count) || 0) + 1) / 16;
+  matches.sort((a, b) => score(b) - score(a));
+  return { matches, failed };
+}
+
+module.exports = { lookupProfile, findProfiles, guessHandles, similarity };
