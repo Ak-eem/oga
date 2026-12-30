@@ -198,7 +198,12 @@ function startLogin({ bot, port = process.env.PORT, token = process.env.DASHBOAR
   timer = setTimeout(() => close('15 min timeout'), LIFETIME_MS);
   if (typeof timer.unref === 'function') timer.unref();
 
-  server.on('error', (e) => console.error(`[login] login page failed: ${e.message}`));
+  // Port taken or similar — one clear line, the bot keeps running without it.
+  server.on('error', (e) => {
+    console.error(`[login] login page could not listen on port ${listenPort} (${e.message}) — continuing without it`);
+    clearTimeout(timer);
+    closed = true;
+  });
   server.listen(listenPort, () => {
     console.log(`[login] login page on http://localhost:${listenPort}/?token=<DASHBOARD_TOKEN> — expires in 15 min`);
   });
