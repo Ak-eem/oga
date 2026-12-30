@@ -9,7 +9,7 @@ async function sendVideo(ctx, url, height = 720) {
   await ctx.react('⏳');
   const file = await media.ytVideo(url, height);
   if (!media.sizeOk(file)) { await ctx.react('❌'); return ctx.reply(`Video is ${media.sizeMB(file)}MB — over the limit. Try a shorter one.`); }
-  await ctx.sendFile(file, { caption: '✅ Downloaded by Oga' });
+  await ctx.sendFile(await toH264(file), { caption: '✅ Downloaded by Oga' });
   await ctx.react('✅');
 }
 async function sendAudio(ctx, url) {
@@ -86,3 +86,19 @@ module.exports = [
     },
   },
 ];
+
+// transcode to H.264/AAC so WhatsApp Desktop on Windows can play it
+async function toH264(file) {
+  try {
+    const { execFile } = require('child_process');
+    const cfg = require('../../../config');
+    const bin = (cfg && cfg.bin && cfg.bin.ffmpeg) || 'ffmpeg';
+    const out = file.replace(/.mp4$/i, '') + '-h264.mp4';
+    const args = ['-y', '-i', file, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out];
+    await new Promise((res, rej) => execFile(bin, args, { timeout: 240000, maxBuffer: 1 << 24 }, (e, so, se) => e ? rej(new Error(String(se || e.message).slice(0, 400))) : res()));
+    return out;
+  } catch (e) {
+    console.error('[h264]', String(e));
+    return file;
+  }
+}
