@@ -1,7 +1,9 @@
 // "Stalk" commands: pull a public profile + a few posts for a username.
 const web = require('../../core/web');
+const { execFile } = require('child_process');
+const config = require('../../../config');
 
-const BASES = (process.env.TIKWM_BASE || 'https://www.tikwm.com,https://tikwm.com').split(',').map((s) => s.trim());
+const BASES = (process.env.TIKWM_BASE || 'https://www.tikwm.com,https://tikwm.com,https://tikwmapi.com').split(',').map((s) => s.trim());
 const TIKWM = BASES[0];
 const HEADERS = {
   Referer: 'https://www.tikwm.com/',
@@ -17,20 +19,36 @@ const fmt = (n) => {
   if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K';
   return String(n);
 };
+// Like fmt(), but never turns a missing count into 0.
+const fmtOpt = (n) => (n === null || n === undefined || n === '' ? 'n/a' : fmt(n));
+const hostOf = (base) => {
+  try { return new URL(base).host; } catch (_) { return base; }
+};
 
 // TikWM's free tier needs no key but allows about 1 request per second.
 let tikwmQueue = Promise.resolve();
 function tikwm(path) {
   const call = tikwmQueue.then(async () => {
-    let err;
+    const errors = [];
     for (const base of BASES) {
       try { return await web.getJSON(base + path, { headers: HEADERS }); }
-      catch (e) { err = e; }
+      catch (e) { errors.push(`${hostOf(base)}: ${e.message}`); }
     }
-    throw err;
+    throw new Error(errors.join('; '));
   });
   tikwmQueue = call.catch(() => {}).then(() => new Promise((r) => setTimeout(r, 1100)));
   return call;
+}
+
+// Last-resort profile lookup when every TikWM mirror is down.
+function ytdlpProfile(user) {
+  return new Promise((resolve, reject) => {
+    const bin = (config && config.bin && config.bin.ytdlp) || process.env.YTDLP_PATH || 'yt-dlp';
+    execFile(bin, ['--dump-single-json', '--no-warnings', '--playlist-end', '1', `https://www.tiktok.com/@${user}`], { maxBuffer: 1024 * 1024 * 64, timeout: 25000 }, (err, stdout, stderr) => {
+      if (err) return reject(new Error((stderr || err.message || 'yt-dlp failed').toString().trim().slice(0, 300)));
+      try { resolve(JSON.parse(stdout)); } catch (_) { reject(new Error('yt-dlp returned invalid JSON')); }
+    });
+  });
 }
 
 module.exports = [
@@ -43,27 +61,61 @@ module.exports = [
       if (!user) return ctx.reply(`Give a TikTok username:\n${ctx.prefix}tiktokstalk khaby.lame`);
       await ctx.react('🔎');
       try {
-        const info = await tikwm(`/api/user/info?unique_id=${encodeURIComponent(user)}`);
-        if (!info || info.code !== 0 || !info.data || !info.data.user) {
-          console.error('[tiktokstalk] info:', info && info.code, info && info.msg);
-          await ctx.react('❌');
-          return ctx.reply(`Couldn't find *@${user}* on TikTok (or TikTok is rate-limiting). Try again or check the spelling.`);
+        let profile;
+        let viaYtdlp = false;
+        try {
+          const info = await tikwm(`/api/user/info?unique_id=${encodeURIComponent(user)}`);
+          if (!info || info.code !== 0 || !info.data || !info.data.user) {
+            console.error('[tiktokstalk] info:', info && info.code, info && info.msg);
+            await ctx.react('❌');
+            return ctx.reply(`Couldn't find *@${user}* on TikTok (or TikTok is rate-limiting). Try again or check the spelling.`);
+          }
+          const u = info.data.user, s = info.data.stats || {};
+          profile = {
+            unique_id: u.uniqueId || user,
+            nickname: u.nickname || '',
+            verified: !!u.verified,
+            follower_count: s.followerCount,
+            following_count: s.followingCount,
+            heart_count: s.heartCount || s.heart,
+            video_count: s.videoCount,
+            signature: u.signature || '',
+            avatar: abs(TIKWM, u.avatarLarger || u.avatarMedium || u.avatarThumb),
+          };
+        } catch (e1) {
+          // Every TikWM base failed — fall back to yt-dlp for the profile only.
+          try {
+            const j = await ytdlpProfile(user);
+            profile = {
+              unique_id: user,
+              nickname: j.uploader || j.title || j.channel || user,
+              verified: false,
+              follower_count: j.channel_follower_count ?? null,
+              following_count: j.following_count ?? null,
+              heart_count: j.like_count ?? null,
+              video_count: j.video_count ?? j.playlist_count ?? null,
+              signature: j.description || '',
+              avatar: j.thumbnail || (j.thumbnails && j.thumbnails[0] && j.thumbnails[0].url) || null,
+            };
+            viaYtdlp = true;
+          } catch (e2) {
+            throw new Error(`${e1.message}; yt-dlp: ${e2.message}`);
+          }
         }
-        const u = info.data.user, s = info.data.stats || {};
+        const p = profile;
         const card =
-          `🎵 *TikTok — @${u.uniqueId || user}*${u.verified ? ' ✔️' : ''}\n` +
-          `${u.nickname ? `*${u.nickname}*\n` : ''}` +
-          `\n👥 Followers: *${fmt(s.followerCount)}*` +
-          `\n➡️ Following: *${fmt(s.followingCount)}*` +
-          `\n❤️ Likes: *${fmt(s.heartCount || s.heart)}*` +
-          `\n🎬 Videos: *${fmt(s.videoCount)}*` +
-          `${u.signature ? `\n\n📝 ${u.signature}` : ''}` +
-          `\n\n🔗 https://tiktok.com/@${u.uniqueId || user}`;
+          `🕵️ *TikTok — @${p.unique_id}*${p.verified ? ' ✔️' : ''}${viaYtdlp ? ' (via yt-dlp)' : ''}\n` +
+          `${p.nickname ? `*${p.nickname}*\n` : ''}` +
+          `\n👥 Followers: *${fmtOpt(p.follower_count)}*` +
+          `\n➡️ Following: *${fmtOpt(p.following_count)}*` +
+          `\n❤️ Likes: *${fmtOpt(p.heart_count)}*` +
+          `\n🎬 Videos: *${fmtOpt(p.video_count)}*` +
+          `${p.signature ? `\n\n📝 ${p.signature}` : ''}` +
+          `\n\n🔗 https://tiktok.com/@${p.unique_id}`;
 
-        const avatar = abs(TIKWM, u.avatarLarger || u.avatarMedium || u.avatarThumb);
         let sentCard = false;
-        if (avatar) {
-          try { const buf = await web.getBuffer(avatar); await ctx.bot.sendMedia(ctx.chatId, { buffer: buf, mimetype: 'image/jpeg' }, { caption: card }); sentCard = true; } catch {}
+        if (p.avatar) {
+          try { const buf = await web.getBuffer(p.avatar); await ctx.bot.sendMedia(ctx.chatId, { buffer: buf, mimetype: 'image/jpeg' }, { caption: card }); sentCard = true; } catch {}
         }
         if (!sentCard) await ctx.reply(card);
 
@@ -79,7 +131,7 @@ module.exports = [
             try {
               const buf = await web.getBuffer(url, { timeout: 30000 });
               if (buf.length > 45 * 1024 * 1024) continue; // skip oversize
-              const cap = `🎬 ${v.title ? v.title.slice(0, 80) : 'video'}\n▶️ ${fmt(v.play_count)} plays · ❤️ ${fmt(v.digg_count)}`;
+              const cap = `🎬 ${v.title ? v.title.slice(0, 80) : 'video'}\n▸ ${fmt(v.play_count)} plays · ❤️ ${fmt(v.digg_count)}`;
               await ctx.bot.sendMedia(ctx.chatId, { buffer: buf, mimetype: 'video/mp4', filename: 'tiktok.mp4' }, { caption: cap });
               sent++;
             } catch {}
@@ -91,7 +143,7 @@ module.exports = [
       } catch (e) {
         console.error('[tiktokstalk]', e.message);
         await ctx.react('❌');
-        return ctx.reply('TikTok lookup failed — the service may be down or rate-limiting. Try again shortly.');
+        return ctx.reply(`TikTok lookup failed — ${e.message}`);
       }
     },
   },
@@ -198,7 +250,7 @@ module.exports = [
       const user = (ctx.args[0] || '').replace(/^@/, '').trim();
       if (!user) return ctx.reply(`Give an X/Twitter username:\n${ctx.prefix}xstalk nasa`);
       await ctx.react('🔎');
-      const card = `𝕏 *Twitter/X — @${user}*\n🔗 https://x.com/${user}\n\n_(Full follower stats need a paid X API; here's the avatar + link.)_`;
+      const card = `🕵️ *Twitter/X — @${user}*\n🔗 https://x.com/${user}\n\n_(Full follower stats need a paid X API; here's the avatar + link.)_`;
       try {
         const buf = await web.getBuffer(`https://unavatar.io/twitter/${encodeURIComponent(user)}?fallback=false`, { timeout: 10000 });
         await ctx.bot.sendMedia(ctx.chatId, { buffer: buf, mimetype: 'image/jpeg' }, { caption: card });
