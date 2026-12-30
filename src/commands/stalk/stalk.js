@@ -3,7 +3,10 @@ const web = require('../../core/web');
 const { execFile } = require('child_process');
 const config = require('../../../config');
 
-const BASES = (process.env.TIKWM_BASE || 'https://www.tikwm.com,https://tikwm.com,https://tikwmapi.com').split(',').map((s) => s.trim());
+// tikwmapi.com is deliberately NOT in the default list: it does not resolve (Node reports
+// "fetch failed"), and it is a separate key-based API with different paths (/user/...),
+// not a tikwm.com mirror. Set TIKWM_BASE to override the list.
+const BASES = (process.env.TIKWM_BASE || 'https://www.tikwm.com,https://tikwm.com').split(',').map((s) => s.trim()).filter(Boolean);
 const TIKWM = BASES[0];
 const HEADERS = {
   Referer: 'https://www.tikwm.com/',
@@ -25,6 +28,15 @@ const hostOf = (base) => {
   try { return new URL(base).host; } catch (_) { return base; }
 };
 
+// TikTok handles cannot contain spaces, so "chioma naledi" is likely a display name whose
+// handle is @chiomanaledi. Try the query as typed, then spaces stripped, then spaces -> "_".
+function handleCandidates(query) {
+  const q = String(query || '').trim().replace(/^@+/, '').trim();
+  if (!q) return [];
+  const out = [q, q.replace(/\s+/g, ''), q.replace(/\s+/g, '_')];
+  return [...new Set(out.filter(Boolean))];
+}
+
 // TikWM's free tier needs no key but allows about 1 request per second.
 let tikwmQueue = Promise.resolve();
 function tikwm(path) {
@@ -45,7 +57,15 @@ function ytdlpProfile(user) {
   return new Promise((resolve, reject) => {
     const bin = (config && config.bin && config.bin.ytdlp) || process.env.YTDLP_PATH || 'yt-dlp';
     execFile(bin, ['--dump-single-json', '--no-warnings', '--playlist-end', '1', `https://www.tiktok.com/@${user}`], { maxBuffer: 1024 * 1024 * 64, timeout: 25000 }, (err, stdout, stderr) => {
-      if (err) return reject(new Error((stderr || err.message || 'yt-dlp failed').toString().trim().slice(0, 300)));
+      if (err) {
+        // yt-dlp prints the real reason near the end of stderr/stdout — keep the tail.
+        const tail = (s) => String(s || '').trim().replace(/\s+/g, ' ').slice(-200);
+        const parts = [];
+        if (tail(stderr)) parts.push(`stderr: ${tail(stderr)}`);
+        if (tail(stdout)) parts.push(`stdout: ${tail(stdout)}`);
+        const base = (err.message || 'yt-dlp failed').toString().trim();
+        return reject(new Error(`${base}${parts.length ? ` (${parts.join(' | ')})` : ''}`));
+      }
       try { resolve(JSON.parse(stdout)); } catch (_) { reject(new Error('yt-dlp returned invalid JSON')); }
     });
   });
@@ -57,50 +77,72 @@ module.exports = [
     desc: 'TikTok profile: followers, following, likes, bio + a few videos',
     usage: 'tiktokstalk <username>',
     async run(ctx) {
-      const user = (ctx.args[0] || '').replace(/^@/, '').trim();
-      if (!user) return ctx.reply(`Give a TikTok username:\n${ctx.prefix}tiktokstalk khaby.lame`);
+      const query = String(ctx.body !== undefined ? ctx.body : (ctx.args || []).join(' ')).trim();
+      const candidates = handleCandidates(query);
+      if (!candidates.length) return ctx.reply(`Give a TikTok username:\n${ctx.prefix}tiktokstalk khaby.lame`);
       await ctx.react('🔎');
       try {
         let profile;
         let viaYtdlp = false;
-        try {
-          const info = await tikwm(`/api/user/info?unique_id=${encodeURIComponent(user)}`);
-          if (!info || info.code !== 0 || !info.data || !info.data.user) {
-            console.error('[tiktokstalk] info:', info && info.code, info && info.msg);
-            await ctx.react('❌');
-            return ctx.reply(`Couldn't find *@${user}* on TikTok (or TikTok is rate-limiting). Try again or check the spelling.`);
-          }
-          const u = info.data.user, s = info.data.stats || {};
-          profile = {
-            unique_id: u.uniqueId || user,
-            nickname: u.nickname || '',
-            verified: !!u.verified,
-            follower_count: s.followerCount,
-            following_count: s.followingCount,
-            heart_count: s.heartCount || s.heart,
-            video_count: s.videoCount,
-            signature: u.signature || '',
-            avatar: abs(TIKWM, u.avatarLarger || u.avatarMedium || u.avatarThumb),
-          };
-        } catch (e1) {
-          // Every TikWM base failed — fall back to yt-dlp for the profile only.
+        let user = candidates[0];
+        const lookupErrors = [];
+        let fetchFailed = false;
+        for (const c of candidates) {
           try {
-            const j = await ytdlpProfile(user);
+            const info = await tikwm(`/api/user/info?unique_id=${encodeURIComponent(c)}`);
+            if (!info || info.code !== 0 || !info.data || !info.data.user) {
+              console.error('[tiktokstalk-] info:', c, info && info.code, info && info.msg);
+              lookupErrors.push(`${c}: no user (code ${info && info.code}${info && info.msg ? `, ${info.msg}` : ''})`);
+              continue;
+            }
+            user = c;
+            const u = info.data.user, s = info.data.stats || {};
             profile = {
-              unique_id: user,
-              nickname: j.uploader || j.title || j.channel || user,
-              verified: false,
-              follower_count: j.channel_follower_count ?? null,
-              following_count: j.following_count ?? null,
-              heart_count: j.like_count ?? null,
-              video_count: j.video_count ?? j.playlist_count ?? null,
-              signature: j.description || '',
-              avatar: j.thumbnail || (j.thumbnails && j.thumbnails[0] && j.thumbnails[0].url) || null,
+              unique_id: u.uniqueId || c,
+              nickname: u.nickname || '',
+              verified: !!u.verified,
+              follower_count: s.followerCount,
+              following_count: s.followingCount,
+              heart_count: s.heartCount || s.heart,
+              video_count: s.videoCount,
+              signature: u.signature || '',
+              avatar: abs(TIKWM, u.avatarLarger || u.avatarMedium || u.avatarThumb),
             };
-            viaYtdlp = true;
-          } catch (e2) {
-            throw new Error(`${e1.message}; yt-dlp: ${e2.message}`);
+            break;
+          } catch (e1) {
+            fetchFailed = true;
+            lookupErrors.push(`${c}: ${e1.message}`);
           }
+        }
+        if (!profile && !fetchFailed) {
+          await ctx.react('❌');
+          return ctx.reply(`Couldn't find *@${candidates.join('* / *@')}* on TikTok (or TikTok is rate-limiting). Try again or check the spelling.`);
+        }
+        if (!profile) {
+          // Every TikWM base failed — fall back to yt-dlp, trying the same handle candidates.
+          const ytdlpErrors = [];
+          for (const c of candidates) {
+            try {
+              const j = await ytdlpProfile(c);
+              user = c;
+              profile = {
+                unique_id: c,
+                nickname: j.uploader || j.title || j.channel || c,
+                verified: false,
+                follower_count: j.channel_follower_count ?? null,
+                following_count: j.following_count ?? null,
+                heart_count: j.like_count ?? null,
+                video_count: j.video_count ?? j.playlist_count ?? null,
+                signature: j.description || '',
+                avatar: j.thumbnail || (j.thumbnails && j.thumbnails[0] && j.thumbnails[0].url) || null,
+              };
+              viaYtdlp = true;
+              break;
+            } catch (e2) {
+              ytdlpErrors.push(`${c}: ${e2.message}`);
+            }
+          }
+          if (!profile) throw new Error(`${lookupErrors.join('; ')}; yt-dlp: ${ytdlpErrors.join('; ')}`);
         }
         const p = profile;
         const card =
@@ -136,12 +178,12 @@ module.exports = [
               sent++;
             } catch {}
           }
-          if (!sent) console.error('[tiktokstalk] no videos:', posts && posts.code, posts && posts.msg);
+          if (!sent) console.error('[tiktokstalk-] no videos:', posts && posts.code, posts && posts.msg);
           if (!sent) await ctx.reply('_(Profile loaded, but I couldn\'t pull videos right now.)_');
         } catch (e) { console.error('[tiktokstalk] posts:', e.message); }
         await ctx.react('✅');
       } catch (e) {
-        console.error('[tiktokstalk]', e.message);
+        console.error('[tiktokstalk-]', e.message);
         await ctx.react('❌');
         return ctx.reply(`TikTok lookup failed — ${e.message}`);
       }
@@ -214,7 +256,7 @@ module.exports = [
         const img = pick(/<meta property="og:image" content="([^"]+)"/i);
         const extra = pick(/<div class="tgme_page_extra">([^<]+)<\/div>/i);
         if (!title) { await ctx.react('❌'); return ctx.reply(`No public Telegram profile for *@${user}*.`); }
-        const card = `✈️ *Telegram — @${user}*\n*${title}*\n${extra ? `\n${extra}` : ''}${desc ? `\n\n📝 ${desc}` : ''}\n\n🔗 https://t.me/${user}`;
+        const card = `✅ *Telegram — @${user}*\n*${title}*\n${extra ? `\n${extra}` : ''}${desc ? `\n\n📝 ${desc}` : ''}\n\n🔗 https://t.me/${user}`;
         if (img) { try { const buf = await web.getBuffer(img); await ctx.bot.sendMedia(ctx.chatId, { buffer: buf, mimetype: 'image/jpeg' }, { caption: card }); await ctx.react('✅'); return; } catch {} }
         await ctx.reply(card); await ctx.react('✅');
       } catch { await ctx.react('❌'); return ctx.reply('Telegram lookup failed.'); }
@@ -232,7 +274,7 @@ module.exports = [
         const u = d && d.data && d.data.user;
         if (!u) throw new Error('no user');
         const card =
-          `📸 *Instagram — @${u.username}*${u.is_verified ? ' ✔️' : ''}\n${u.full_name ? `*${u.full_name}*\n` : ''}` +
+          `📸 *Instagram — @${u.username}*${u.is_verified ? ' ✅' : ''}\n${u.full_name ? `*${u.full_name}*\n` : ''}` +
           `\n👥 Followers: *${fmt(u.edge_followed_by && u.edge_followed_by.count)}*` +
           `\n➡️ Following: *${fmt(u.edge_follow && u.edge_follow.count)}*` +
           `\n🖼️ Posts: *${fmt(u.edge_owner_to_timeline_media && u.edge_owner_to_timeline_media.count)}*` +
