@@ -259,7 +259,24 @@ function sweep() {
   } catch {}
 }
 
+// Save a downloaded video as a file WhatsApp can play everywhere. Most are
+// already H.264, so only the others pay for a (slow) conversion.
+async function playableVideo(buffer) {
+  fs.mkdirSync(TMP, { recursive: true });
+  const file = tmp('mp4');
+  fs.writeFileSync(file, buffer);
+  const info = await new Promise((res) => execFile(config.bin.ffmpeg, ['-hide_banner', '-i', file], (e, so, se) => res(String(se))));
+  if (/Video: h264/.test(info)) return file;
+  const out = tmp('mp4');
+  try {
+    await new Promise((res, rej) => execFile(config.bin.ffmpeg, ['-y', '-i', file, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
+      '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], { timeout: 180000 }, (e) => (e ? rej(e) : res())));
+    return out;
+  } catch (e) { console.error('[h264]', e.message); return file; }
+}
+
 module.exports = {
+  playableVideo,
   run, tmp, toSticker, stickerToImage, toMp3,
   ytAudio, ytVideo, playSong, sizeOk, sizeMB, sweep,
 };

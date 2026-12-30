@@ -1,6 +1,8 @@
 // "Stalk" commands: pull a public profile + a few posts for a username.
 const web = require('../../core/web');
 const tiktok = require('../../core/tiktok');
+const media = require('../../core/media');
+const fs = require('fs');
 const { execFile } = require('child_process');
 const config = require('../../../config');
 
@@ -72,10 +74,37 @@ function ytdlpProfile(user) {
   });
 }
 
+// Recent videos come through our Cloudflare Worker (worker/tiktok-worker.mjs).
+const TT_WORKER = (process.env.TT_WORKER_BASE || 'https://proud-union-6a16.akeemganikale10.workers.dev').replace(/\/+$/, '');
+
+// Send up to 5 recent videos as plain video bubbles, in order. Returns how many.
+async function sendRecentVideos(ctx, handle) {
+  const j = await web.getJSON(`${TT_WORKER}/?handle=${encodeURIComponent(handle)}`, { timeout: 20000 });
+  const vids = ((j && j.videos) || []).filter((v) => v.src).slice(0, 5);
+  const load = async (v) => {
+    try { return await media.playableVideo(await web.getBuffer(v.src, { timeout: 60000 })); }
+    catch (e) { console.error('[tiktokstalk] video:', e.message); return null; }
+  };
+  let sent = 0;
+  let next = vids.length ? load(vids[0]) : null;
+  for (let i = 0; i < vids.length; i++) {
+    const current = next;
+    next = i + 1 < vids.length ? load(vids[i + 1]) : null; // fetch the next while this one sends
+    const file = await current;
+    if (!file || !media.sizeOk(file)) continue;
+    try {
+      await ctx.sendFile(file, vids[i].play == null ? {} : { caption: `${fmt(vids[i].play)} views` });
+      sent++;
+    } catch (e) { console.error('[tiktokstalk] send:', e.message); }
+    try { fs.unlinkSync(file); } catch {}
+  }
+  return sent;
+}
+
 module.exports = [
   {
     name: 'tiktokstalk', aliases: ['ttstalk', 'tiktokprofile'], category: 'stalk',
-    desc: 'TikTok profile picture with followers, following, likes, videos and bio',
+    desc: 'TikTok profile picture with stats and bio, then recent videos',
     usage: 'tiktokstalk <username or name>',
     async run(ctx) {
       const query = String(ctx.body !== undefined ? ctx.body : (ctx.args || []).join(' ')).trim();
@@ -196,6 +225,12 @@ module.exports = [
         }
         if (!sentCard) await ctx.reply(card);
 
+        if (!isPrivate && p.video_count !== 0) {
+          let sent = 0;
+          try { sent = await sendRecentVideos(ctx, p.unique_id); }
+          catch (e) { console.error('[tiktokstalk] videos:', e.message); }
+          if (!sent) await ctx.reply('_(I could not load the videos right now.)_');
+        }
         await ctx.react('✅');
       } catch (e) {
         console.error('[tiktokstalk-]', e.message);
