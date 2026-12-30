@@ -532,5 +532,47 @@ setInterval(()=>{ if(S.chat) loadMsgs(false); }, 2000);
 setInterval(pollSync, 1500);
 $('msgs').addEventListener('scroll', onMsgsScroll);
 </script>
+<div id="qrbox" style="display:none;position:fixed;left:12px;bottom:12px;z-index:9999;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:#111b21;border:1px solid #222d34;width:240px">
+  <div style="color:#8696a0;font-size:12px;text-transform:uppercase">Login — <span id="qrst"></span></div>
+  <img id="qrimg" width="216" height="216" alt="Login QR" style="background:#fff;border-radius:8px;display:none">
+  <input id="qrnum" placeholder="number with country code" style="padding:6px;border-radius:6px;border:1px solid #2c3242;background:#0f1115;color:#e9edef">
+  <button id="qrpair" style="padding:6px;border-radius:6px;border:0;background:#2f6fed;color:#fff">Get pairing code</button>
+  <div id="qrmsg" style="color:#8696a0;font-size:12px"></div>
+</div>
+<script>
+(function () {
+  var box, img, st, num, btn, msg, last = '';
+  function q(id) { return document.getElementById(id); }
+  async function refresh() {
+    if (typeof S === 'undefined' || !S.acc) return;
+    try {
+      var r = await fetch('/api/qr?id=' + encodeURIComponent(S.acc));
+      if (!r.ok) return;
+      var j = await r.json();
+      if (j.ready) { box.style.display = 'none'; return; }
+      box.style.display = 'flex';
+      st.textContent = j.state || 'starting';
+      if (j.qr && j.qr !== last) { last = j.qr; img.src = j.qr; img.style.display = 'block'; }
+      if (!j.qr) { img.style.display = 'none'; }
+    } catch (e) {}
+  }
+  async function pair() {
+    if (typeof S === 'undefined' || !S.acc) return;
+    msg.textContent = '';
+    try {
+      var r = await fetch('/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: S.acc, number: num.value }) });
+      var j = await r.json();
+      msg.textContent = j.ok ? ('code ' + j.code) : (j.error || 'failed');
+    } catch (e) { msg.textContent = 'request failed'; }
+    refresh();
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    box = q('qrbox'); img = q('qrimg'); st = q('qrst'); num = q('qrnum'); btn = q('qrpair'); msg = q('qrmsg');
+    if (!box) return;
+    btn.onclick = pair;
+    refresh(); setInterval(refresh, 4000);
+  });
+})();
+</script>
 </body>
 </html>

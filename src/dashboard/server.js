@@ -6,6 +6,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const store = require('../core/store');
+const QRCode = require('qrcode');
 
 const PAGE = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
 const num = (jid) => (jid || '').split('@')[0].split(':')[0];
@@ -258,6 +259,34 @@ function startDashboard(manager, port = 4545) {
           store.setAvatar(id, jid, url2 || null);
         }
         return json(res, { url: url2 || null });
+      }
+
+      // Login QR for the selected account, rendered server-side as a data URL.
+      if (url.pathname === '/api/qr') {
+        const b = manager.get(q.get('id'));
+        if (!b) return json(res, { qr: null, state: 'missing', ready: false });
+        let qr = null;
+        if (!b.ready && b._lastQR) {
+          try { qr = await QRCode.toDataURL(b._lastQR, { margin: 1, width: 320 }); } catch (e) { qr = null; }
+        }
+        return json(res, { qr, state: b.loginState || 'unknown', ready: !!b.ready });
+      }
+
+      // Request a pairing code for an account — starts it first if needed.
+      if (url.pathname === '/api/pair' && req.method === 'POST') {
+        const { id, number } = await body(req);
+        const b = manager.get(id);
+        if (!b) return json(res, { ok: false, error: 'no such account' });
+        const n = (number || '').replace(/[^0-9]/g, '');
+        if (!n) return json(res, { ok: false, error: 'give the number with country code' });
+        if (!b.sock) {
+          await b.start();
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+        try {
+          const code = await b.requestPairCode(n);
+          return json(res, { ok: true, code });
+        } catch (e) { return json(res, { ok: false, error: e.message }); }
       }
 
       if (url.pathname === '/api/link' && req.method === 'POST') {
