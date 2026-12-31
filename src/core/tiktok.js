@@ -1,6 +1,7 @@
 // Reads a public profile straight from TikTok's own profile page. The page
 // embeds the profile as JSON, and says plainly when a handle does not exist,
 // which the third-party APIs can't tell apart from being blocked.
+const config = require('../../config');
 const web = require('./web');
 const db = require('./db');
 const search = require('./search');
@@ -80,6 +81,41 @@ function guessHandles(name) {
   return [...new Set(out)].filter((h) => /^[\w.]{2,24}$/.test(h)).slice(0, MAX_GUESSES);
 }
 
+// Who a language model thinks this name is. It knows creators by reputation,
+// which plain letter-shuffling never will: "nasty blaq" is not a permutation of
+// @nastyblaq to a regex, but it is obvious to anything that has read the web.
+// Everything it says is treated as a guess and checked against TikTok after.
+const AI_TIMEOUT = 12000;
+
+async function aiHandles(name) {
+  const ai = config.ai || {};
+  if (!ai.apiKey) return [];
+  try {
+    const r = await fetch(`${ai.baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(AI_TIMEOUT),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ai.apiKey}` },
+      body: JSON.stringify({
+        model: ai.model,
+        temperature: 0,
+        max_tokens: 400,
+        messages: [
+          { role: 'system', content: 'You know TikTok creators worldwide, including Nigerian and African ones. Given a name, reply ONLY with a JSON array of up to 6 likely TikTok usernames (no @, no prose). Most likely first.' },
+          { role: 'user', content: String(name).slice(0, 80) },
+        ],
+      }),
+    }).then((x) => x.json());
+    const text = (((r.choices || [])[0] || {}).message || {}).content || '';
+    const arr = text.match(/\[[\s\S]*?\]/);
+    if (!arr) return [];
+    return JSON.parse(arr[0])
+      .filter((h) => typeof h === 'string' && /^[\w.]{2,24}$/.test(h))
+      .slice(0, 6);
+  } catch {
+    return [];   // the model is a bonus, never a dependency
+  }
+}
+
 // The handles a web search already believes answer this name, in its order —
 // its first result is nearly always the person meant. Empty when search is off.
 //
@@ -118,6 +154,11 @@ function similarity(a, b) {
 // roughly the name that was typed before it is considered at all, and only then
 // does the verified badge and the size of the following decide between them.
 const MIN_MATCH = 0.5;
+// A name search guesses; a guess that lands on a 24-follower account has not
+// found the creator, it has found an impostor or a namesake. Below this, say
+// nothing rather than something wrong. Looking a handle up directly is exempt:
+// that is the user naming an account, not us guessing at one.
+const MIN_FAME = 10000;
 
 function rank(p) {
   const fame = Math.log10((Number(p.follower_count) || 0) + 1) / 9; // 1B -> 1
@@ -126,6 +167,7 @@ function rank(p) {
 
 // Verified and a close name: nobody else is going to beat this, so stop looking.
 const isTheOne = (p) => p.verified && p.match >= 0.75;
+const credible = (p) => p.match >= MIN_MATCH && (p.verified || (Number(p.follower_count) || 0) >= MIN_FAME);
 
 // -> { matches, best, failed }. matches: every real profile found, best first,
 // each with .match (0-1, how close the display name is). best: the one to go
@@ -156,18 +198,27 @@ async function probeHandles(name, handles) {
 // Search first, because its answer is the person; fall back to guessing
 // usernames when search is off, finds nothing, or is out of free searches.
 async function findProfiles(name) {
+  // Three sources, best first: a web search, then a model that knows creators
+  // by name, then blind permutations of the letters. Each one only runs when
+  // the one before it came up short, so the usual case stays quick.
   const found = await searchHandles(name);
   let { matches, failed } = await probeHandles(name, found.slice(0, 6));
-  let best = matches.find((p) => p.match >= MIN_MATCH) || null;
+  let best = matches.find(credible) || null;
 
-  if (!best) {
-    const rest = guessHandles(name).filter((h) => !found.includes(h));
-    const more = await probeHandles(name, rest);
+  const tried = new Set(found);
+  for (const source of [aiHandles, guessHandles]) {
+    if (best) break;
+    const next = (await source(name)).filter((h) => !tried.has(h));
+    next.forEach((h) => tried.add(h));
+    if (!next.length) continue;
+    const more = await probeHandles(name, next);
     matches = matches.concat(more.matches);
     failed += more.failed;
+    matches.sort((a, b) => rank(b) - rank(a));
+    best = matches.find(credible) || null;
   }
   matches.sort((a, b) => rank(b) - rank(a));
-  best = matches.find((p) => p.match >= MIN_MATCH) || null;
+  best = matches.find(credible) || null;
   return { matches, best, failed };
 }
 
@@ -209,6 +260,6 @@ async function findRenamed(handle, currentId = null) {
 }
 
 module.exports = {
-  lookupProfile, findProfiles, guessHandles, searchHandles, similarity, rank, MIN_MATCH,
+  lookupProfile, findProfiles, guessHandles, aiHandles, searchHandles, similarity, rank, MIN_MATCH,
   remember, recall, findRenamed,
 };

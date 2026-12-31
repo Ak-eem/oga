@@ -9,6 +9,8 @@
 const config = require('../../config');
 const web = require('./web');
 
+let warned = false;   // only complain about a dead key once per run
+
 const API = 'https://www.googleapis.com/customsearch/v1';
 
 const configured = () => !!(config.search.apiKey && config.search.cx);
@@ -24,7 +26,14 @@ async function webSearch(query, { count = 8 } = {}) {
     return (j.items || []).map((i) => ({ link: i.link || '', title: i.title || '' }));
   } catch (e) {
     // Never log the url: it carries the key. 429 = the daily 100 are used up.
-    console.error('[search] failed:', e.message, e.message.includes('429') ? '(daily free searches used up)' : '');
+    // A key that is refused stays refused: say so once, not on every lookup.
+    const dead = e.message.includes('403');
+    if (!dead || !warned) {
+      console.error('[search] failed:', e.message,
+        e.message.includes('429') ? '(daily free searches used up)'
+          : dead ? '(key refused — web search is off; see .env.example)' : '');
+    }
+    if (dead) warned = true;
     return [];
   }
 }

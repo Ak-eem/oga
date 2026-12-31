@@ -7,6 +7,8 @@
 //   /?video=<id>        -> what we know about one video, by its id (JSON)
 //   /?video=<id>&dl=1   -> that video's mp4, best quality available
 //   /?video=<id>&probe=1-> every file TikTok offers for it, in the order we try them
+//   /?find=<name>       -> search TikTok for a person, from Cloudflare's IP
+//   /?find=<name>&raw=1 -> what each search endpoint actually returned (debugging)
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const HEADERS = { 'user-agent': UA, 'accept-language': 'en-US,en;q=0.9' };
 
@@ -120,10 +122,58 @@ async function fetchFile(files, cookie) {
   return { buf: null, tried };
 }
 
+
+// Searching TikTok for a person. Worth trying from here even though it is
+// hopeless from a blocked home line: this IP gets served the real pages.
+// Each endpoint is tried in turn and the first that yields handles wins.
+const SEARCH_URLS = (q) => [
+  ['search', `https://www.tiktok.com/search?q=${q}`],
+  ['search/user', `https://www.tiktok.com/search/user?q=${q}`],
+  ['api/general', `https://www.tiktok.com/api/search/general/full/?keyword=${q}&offset=0&count=10&aid=1988`],
+  ['api/user', `https://www.tiktok.com/api/search/user/full/?keyword=${q}&offset=0&count=10&aid=1988`],
+];
+
+// Handles can sit in the page blob or anywhere in the markup; take both.
+function handlesFrom(text) {
+  const found = new Map();
+  for (const m of text.matchAll(/"uniqueId":"([A-Za-z0-9._]{2,24})"/g)) {
+    found.set(m[1], (found.get(m[1]) || 0) + 1);
+  }
+  for (const m of text.matchAll(/tiktok\.com\/@([A-Za-z0-9._]{2,24})/g)) {
+    found.set(m[1], (found.get(m[1]) || 0) + 1);
+  }
+  // Most-repeated first: the person searched for dominates their own results.
+  return [...found.entries()].sort((a, b) => b[1] - a[1]).map(([handle, seen]) => ({ handle, seen }));
+}
+
+async function findPeople(name, raw) {
+  const q = encodeURIComponent(name);
+  const tried = [];
+  for (const [label, u] of SEARCH_URLS(q)) {
+    try {
+      const r = await fetch(u, { headers: { ...HEADERS, referer: 'https://www.tiktok.com/' } });
+      const text = await r.text();
+      const people = handlesFrom(text);
+      tried.push({ endpoint: label, status: r.status, bytes: text.length, found: people.length,
+                   sample: raw ? text.slice(0, 180) : undefined });
+      if (people.length) return { ok: true, via: label, people: people.slice(0, 8), tried };
+    } catch (e) {
+      tried.push({ endpoint: label, error: String(e) });
+    }
+  }
+  return { ok: false, error: 'no endpoint returned a handle', tried };
+}
+
 export default {
   async fetch(req) {
     try {
       const url = new URL(req.url);
+      const find = (url.searchParams.get('find') || '').trim();
+      if (find) {
+        const out = await findPeople(find, url.searchParams.get('raw'));
+        return json(out, out.ok ? 200 : 404);
+      }
+
       const videoId = (url.searchParams.get('video') || '').replace(/\D/g, '');
       if (videoId) {
         const info = await getVideoById(videoId);

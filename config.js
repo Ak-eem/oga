@@ -82,12 +82,14 @@ module.exports = {
     playerClient: process.env.YTDLP_PLAYER_CLIENT || '',
   },
 
-  // Optional AI for the fun commands (roast/pickup/truth/dare/wyr/riddle).
-  // Leave apiKey empty to keep using the built-in static lines. Groq-compatible
-  // by default: get a free key at https://console.groq.com/keys.
+  // Optional AI, for the fun commands (roast/pickup/truth/dare/wyr/riddle) and
+  // for naming the TikTok creator someone means. Leave apiKey empty to keep the
+  // built-in static lines. Groq-compatible by default, and free: get a key at
+  // https://console.groq.com/keys. Groq retires model names every few months,
+  // so if the AI goes quiet, check https://console.groq.com/docs/models.
   ai: {
     apiKey: process.env.GROQ_API_KEY || '',
-    model: process.env.AI_MODEL || 'llama-3.1-8b-instant',
+    model: process.env.AI_MODEL || 'openai/gpt-oss-120b',
     baseUrl: process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1',
   },
 
