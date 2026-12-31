@@ -123,9 +123,18 @@ async function fetchFile(files, cookie) {
 }
 
 
-// Searching TikTok for a person. Worth trying from here even though it is
-// hopeless from a blocked home line: this IP gets served the real pages.
-// Each endpoint is tried in turn and the first that yields handles wins.
+// Searching TikTok for a person. TESTED AND DEAD — kept only so nobody
+// spends another evening rediscovering why.
+//
+// From Cloudflare the search page is served in full, 384 KB of it, so this is
+// not the IP block that stops the laptop. It is simply the app shell: title
+// "TikTok - Make Your Day", and not one `uniqueId` or `tiktok.com/@` anywhere
+// in those 384 KB. Results are fetched afterwards by signed XHR carrying
+// X-Bogus and msToken, which we cannot produce. The two api/search endpoints
+// answer 200 with zero bytes for the same reason.
+//
+// Checked 2026-12-31 against "everyone loves amara", "sabinus" and "kiekie":
+// four endpoints, three queries, no handles.
 const SEARCH_URLS = (q) => [
   ['search', `https://www.tiktok.com/search?q=${q}`],
   ['search/user', `https://www.tiktok.com/search/user?q=${q}`],
