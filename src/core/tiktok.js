@@ -116,6 +116,62 @@ async function aiHandles(name) {
   }
 }
 
+// Last resort: let the model search the web. It is the only thing that finds
+// a creator the model has not memorised — it found @sabinus1____ (1.4M) when
+// nothing else could — but one search-heavy answer can burn a whole day's free
+// Groq allowance, so it is rationed and every answer is kept forever.
+const DEEP_KEY = 'tiktokDeep';      // name -> handles we already paid to learn
+const DEEP_BUDGET_KEY = 'tiktokDeepDay';
+const DEEP_PER_DAY = 4;
+const DEEP_TIMEOUT = 60000;
+
+function deepBudget() {
+  const today = new Date().toISOString().slice(0, 10);
+  const b = db.setting(DEEP_BUDGET_KEY) || {};
+  if (b.day !== today) return { day: today, used: 0 };
+  return b;
+}
+
+async function deepHandles(name) {
+  const ai = config.ai || {};
+  const key = plain(name);
+  if (!ai.apiKey || !key) return [];
+
+  const seen = db.setting(DEEP_KEY) || {};
+  if (seen[key]) return seen[key];            // already paid for this one
+
+  const budget = deepBudget();
+  if (budget.used >= DEEP_PER_DAY) return [];
+  db.setting(DEEP_BUDGET_KEY, { day: budget.day, used: budget.used + 1 });
+
+  try {
+    const r = await fetch(`${ai.baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(DEEP_TIMEOUT),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ai.apiKey}` },
+      body: JSON.stringify({
+        model: ai.model,
+        temperature: 0,
+        max_tokens: 500,
+        tools: [{ type: 'browser_search' }],
+        messages: [
+          { role: 'system', content: 'Find a TikTok username. Run AT MOST 2 web searches, then answer immediately. Do not verify, double-check or keep searching. Reply with ONLY a JSON array of up to 4 candidate usernames (no @), best first.' },
+          { role: 'user', content: `TikTok username of ${String(name).slice(0, 80)}` },
+        ],
+      }),
+    }).then((x) => x.json());
+
+    const text = (((r.choices || [])[0] || {}).message || {}).content || '';
+    const arr = text.match(/\[[\s\S]*?\]/);
+    const out = arr ? JSON.parse(arr[0]).filter((h) => typeof h === 'string' && /^[\w.]{2,24}$/.test(h)).slice(0, 4) : [];
+    if (out.length) db.setting(DEEP_KEY, { ...seen, [key]: out });
+    return out;
+  } catch (e) {
+    console.error('[tiktok] deep search:', e.message);
+    return [];
+  }
+}
+
 // The handles a web search already believes answer this name, in its order —
 // its first result is nearly always the person meant. Empty when search is off.
 //
@@ -206,7 +262,7 @@ async function findProfiles(name) {
   let best = matches.find(credible) || null;
 
   const tried = new Set(found);
-  for (const source of [aiHandles, guessHandles]) {
+  for (const source of [aiHandles, guessHandles, deepHandles]) {
     if (best) break;
     const next = (await source(name)).filter((h) => !tried.has(h));
     next.forEach((h) => tried.add(h));
@@ -260,6 +316,6 @@ async function findRenamed(handle, currentId = null) {
 }
 
 module.exports = {
-  lookupProfile, findProfiles, guessHandles, aiHandles, searchHandles, similarity, rank, MIN_MATCH,
+  lookupProfile, findProfiles, guessHandles, aiHandles, deepHandles, searchHandles, similarity, rank, MIN_MATCH,
   remember, recall, findRenamed,
 };
