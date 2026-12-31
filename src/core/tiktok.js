@@ -123,7 +123,10 @@ async function aiHandles(name) {
 // Groq allowance, so it is rationed and every answer is kept forever.
 const DEEP_KEY = 'tiktokDeep';      // name -> handles we already paid to learn
 const DEEP_BUDGET_KEY = 'tiktokDeepDay';
-const DEEP_PER_DAY = 4;
+// Measured, not guessed: one search-and-answer costs ~115k of Groq's 200k
+// free daily tokens, so there is room for one a day and no more. Everything
+// it learns is cached forever, so the same name never costs twice.
+const DEEP_PER_DAY = 1;
 const DEEP_TIMEOUT = 60000;
 
 function deepBudget() {
@@ -153,20 +156,43 @@ async function deepHandles(name) {
       body: JSON.stringify({
         model: ai.model,
         temperature: 0,
-        max_tokens: 500,
+        max_tokens: 1200,
         tools: [{ type: 'browser_search' }],
         messages: [
-          { role: 'system', content: 'Find a TikTok account. Run AT MOST 2 web searches, then answer immediately. Do not verify, double-check or keep searching. The name given may be what someone is called, their username, or a username they have since abandoned — if they renamed, give the username they use NOW. Reply with ONLY a JSON array of up to 4 candidate usernames (no @), best first.' },
+          { role: 'system', content: 'Find a TikTok account. Run AT MOST 3 web searches, then answer immediately — do not keep verifying. The name given may be what someone is called, their username, or a username they have since abandoned; if they renamed, give the username they use NOW. If it is run together like everyonelovesamara, search it as separate words too (everyone loves amara): that is usually what finds them. Reply with ONLY a JSON array of up to 5 candidate usernames (no @), best first.' },
           { role: 'user', content: `Who is on TikTok as "${String(name).slice(0, 80)}", now or formerly?` },
         ],
       }),
     }).then((x) => x.json());
 
-    const text = (((r.choices || [])[0] || {}).message || {}).content || '';
-    const arr = text.match(/\[[\s\S]*?\]/);
-    const out = arr ? JSON.parse(arr[0]).filter((h) => typeof h === 'string' && /^[\w.]{2,24}$/.test(h)).slice(0, 4) : [];
-    if (out.length) db.setting(DEEP_KEY, { ...seen, [key]: out });
-    return out;
+    if (r.error) {
+      console.error('[tiktok] deep search:', String(r.error.message || '').slice(0, 120));
+      const spent = deepBudget();
+      db.setting(DEEP_BUDGET_KEY, { day: spent.day, used: Math.max(0, spent.used - 1) }); // it never ran
+      return [];
+    }
+    const msg = ((r.choices || [])[0] || {}).message || {};
+    const out = [];
+    const add = (h) => { const v = String(h || '').toLowerCase(); if (/^[\w.]{2,24}$/.test(v) && !out.includes(v)) out.push(v); };
+
+    // What it decided, if it managed to decide before running out of room.
+    const arr = (msg.content || '').match(/\[[\s\S]*?\]/);
+    if (arr) { try { JSON.parse(arr[0]).forEach(add); } catch {} }
+
+    // What it actually read. A long search often finds the person and then
+    // runs out of tokens before saying so, and the handle is sitting right
+    // there in the pages it fetched — @notamaraa turned up this way.
+    const pages = (msg.executed_tools || []).map((t) => String(t.output || '')).join(' ');
+    const counted = new Map();
+    for (const m of pages.matchAll(/tiktok\.com\/@([A-Za-z0-9._]{2,24})/g)) {
+      const h = m[1].toLowerCase();
+      counted.set(h, (counted.get(h) || 0) + 1);
+    }
+    [...counted.entries()].sort((a, b) => b[1] - a[1]).forEach(([h]) => add(h));
+
+    const picked = out.slice(0, 8);
+    if (picked.length) db.setting(DEEP_KEY, { ...seen, [key]: picked });
+    return picked;
   } catch (e) {
     console.error('[tiktok] deep search:', e.message);
     return [];
