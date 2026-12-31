@@ -10,6 +10,7 @@ const wa = require('./core/wautil');
 const store = require('./core/store');
 const ai = require('./core/ai');
 const access = require('./core/access');
+const ownerGuard = require('./core/ownerGuard');
 const { loadCommands } = require('./core/loader');
 const { handle, parse } = require('./core/router');
 const { Bot, AUTH_ROOT } = require('./core/bot');
@@ -346,6 +347,9 @@ if (!ids.length) ids.push('main');
 if (!ids.includes(manager.active)) manager.active = ids[0];
 for (const id of ids) manager.add(id);
 Promise.all(manager.list().map((b) => b.start())).catch((e) => console.error('[oga] start error', e));
+
+// Safety net: re-check every 10 min in case the owner ends up blocked.
+ownerGuard.startWatch(() => manager.list());
 
 // Web dashboard + replica UI.
 try {
