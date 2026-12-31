@@ -50,10 +50,15 @@ async function fetchVideo(id) {
 }
 
 // Send them one by one, oldest of the batch first, reporting as it goes.
-async function run(ctx, handle, ids) {
+async function run(ctx, handle, ids, asBubbles) {
   const job = { handle, ids, sent: 0, stop: false, who: ctx.senderName };
   jobs.set(ctx.bot.id, job);
-  await ctx.reply(`⬇️ Downloading *${ids.length}* video${ids.length === 1 ? '' : 's'} from *@${handle}*.\nThey arrive one at a time. Stop any time with ${ctx.prefix}ttdl stop`);
+  await ctx.reply(
+    `⬇️ Downloading *${ids.length}* video${ids.length === 1 ? '' : 's'} from *@${handle}*.\n`
+    + (asBubbles
+      ? '_Sent as videos — WhatsApp will re-compress them._\n'
+      : '_Sent as files, so WhatsApp cannot re-compress them. Tap to save or play._\n')
+    + `They arrive one at a time. Stop any time with ${ctx.prefix}ttdl stop`);
 
   let failed = 0;
   for (let i = 0; i < ids.length && !job.stop; i++) {
@@ -63,7 +68,11 @@ async function run(ctx, handle, ids) {
       // Only re-encodes when the file isn't H.264 already, so quality is kept.
       file = await media.playableVideo(buf);
       if (!media.sizeOk(file)) throw new Error(`${media.sizeMB(file)}MB — over the limit`);
-      await ctx.sendFile(file, { caption: `@${handle} · ${i + 1}/${ids.length}` });
+      await ctx.sendFile(file, {
+        caption: `@${handle} · ${i + 1}/${ids.length}`,
+        asDocument: !asBubbles,
+        filename: `${handle}-${String(i + 1).padStart(3, '0')}.mp4`,
+      });
       job.sent++;
     } catch (e) {
       failed++;
@@ -83,8 +92,8 @@ async function run(ctx, handle, ids) {
 module.exports = [
   {
     name: 'ttdl', aliases: ['tiktokdl', 'ttdownload'], category: 'downloads',
-    desc: "Download an account's TikTok videos and send them here, best quality",
-    usage: 'ttdl <username or name> [how many | all]  ·  ttdl confirm  ·  ttdl stop',
+    desc: "Download an account's TikTok videos as files, at full quality (add 'video' for playable bubbles)",
+    usage: 'ttdl <username or name> [how many | all] [video]  ·  ttdl confirm  ·  ttdl stop',
     async run(ctx) {
       const lock = ctx.bot.id;                       // one download at a time
       const key = `${ctx.bot.id}:${ctx.sender}`;     // but your confirm is yours
@@ -103,7 +112,7 @@ module.exports = [
         if (!p) return ctx.reply(`Nothing waiting for you. Start with ${ctx.prefix}ttdl <username>`);
         pending.delete(key);
         if (jobs.has(lock)) return ctx.reply(`Busy with *@${jobs.get(lock).handle}* right now. Try again when it finishes.`);
-        return run(ctx, p.handle, p.ids);
+        return run(ctx, p.handle, p.ids, p.asBubbles);
       }
 
       if (jobs.has(lock)) {
@@ -113,6 +122,13 @@ module.exports = [
 
       // Last word may be a count: ".ttdl chioma naledi 50" or "... all".
       const words = String(ctx.body || '').trim().split(/\s+/).filter(Boolean);
+
+      // "video" anywhere in the request means playable bubbles instead of files.
+      let asBubbles = false;
+      for (let i = words.length - 1; i >= 0; i--) {
+        if (/^(video|videos|bubble|bubbles)$/i.test(words[i])) { asBubbles = true; words.splice(i, 1); }
+      }
+
       let limit = null;
       if (words.length > 1) {
         const last = words[words.length - 1].toLowerCase();
@@ -142,7 +158,7 @@ module.exports = [
       }
 
       if (ids.length > CONFIRM_OVER) {
-        pending.set(key, { handle, ids });
+        pending.set(key, { handle, ids, asBubbles });
         const mins = Math.round((ids.length * 25) / 60);
         return ctx.reply(
           `📥 *@${handle}* has *${ids.length}* videos.\n`
@@ -151,7 +167,7 @@ module.exports = [
           + `For fewer, try ${ctx.prefix}ttdl ${handle} 20\n\n`
           + `✅ Start: *${ctx.prefix}ttdl confirm*\n❌ Drop it: *${ctx.prefix}ttdl cancel*`);
       }
-      return run(ctx, handle, ids);
+      return run(ctx, handle, ids, asBubbles);
     },
   },
 ];

@@ -350,7 +350,9 @@ class Bot {
   }
 
   // media: { buffer, mimetype, filename? }. opts: { caption, sendMediaAsSticker,
-  // sendAudioAsVoice, gif }. Builds the right Baileys content from the mimetype.
+  // sendAudioAsVoice, gif, asDocument }. Builds the right Baileys content from
+  // the mimetype. asDocument overrides that: WhatsApp re-encodes anything sent
+  // as a video or photo, and leaves a document's bytes exactly as they are.
   sendMedia(chatId, media, opts = {}, quoted = null) {
     return new Promise((resolve, reject) => {
       queue.enqueue(async () => {
@@ -358,7 +360,10 @@ class Bot {
         const mt = media.mimetype || '';
         await this._maybePresence(chatId, /^audio\//.test(mt));
         let content;
-        if (opts.sendMediaAsSticker || mt === 'image/webp') {
+        if (opts.asDocument) {
+          content = { document: buf, mimetype: mt || 'application/octet-stream',
+                      fileName: media.filename || 'file', caption: opts.caption };
+        } else if (opts.sendMediaAsSticker || mt === 'image/webp') {
           let sbuf = buf;
           const pk = db.setting('stickerpack');
           if (pk && pk.on) { try { sbuf = await require('./exif').addExif(sbuf, pk.name, pk.author); } catch {} }

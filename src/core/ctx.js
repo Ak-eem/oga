@@ -60,7 +60,7 @@ async function buildCtx(bot, m, parsed) {
     async sendFile(filePath, opts = {}) {
       const buffer = fs.readFileSync(filePath);
       const mimetype = wa.mimeFromExt(filePath);
-      const media = { buffer, mimetype, filename: path.basename(filePath) };
+      const media = { buffer, mimetype, filename: opts.filename || path.basename(filePath) };
       return bot.sendMedia(chatId, media, opts, opts.quote ? m : null);
     },
     async sendSticker(filePath) {
