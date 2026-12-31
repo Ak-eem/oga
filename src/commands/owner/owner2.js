@@ -2,6 +2,7 @@
 const fs = require('fs');
 const db = require('../../core/db');
 const access = require('../../core/access');
+const ownerGuard = require('../../core/ownerGuard');
 
 async function target(ctx) {
   if (ctx.mentions[0]) return ctx.mentions[0];
@@ -16,6 +17,7 @@ module.exports = [
     async run(ctx) {
       const jid = await target(ctx);
       if (!jid) return ctx.reply('Tag someone, reply to their message, or run this inside their chat.');
+      if (ownerGuard.isOwnerNumber(ownerGuard.numberOf(jid))) return ctx.reply("I can't block you.");
       try { await ctx.sock.updateBlockStatus(jid, 'block'); return ctx.reply(`🚫 Blocked @${String(jid).split('@')[0]}`); }
       catch (e) { return ctx.reply('Could not block: ' + e.message); }
     },

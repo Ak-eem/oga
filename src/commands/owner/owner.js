@@ -1,5 +1,6 @@
 const config = require('../../../config');
 const db = require('../../core/db');
+const ownerGuard = require('../../core/ownerGuard');
 
 module.exports = [
   {
@@ -65,6 +66,7 @@ module.exports = [
     async run(ctx) {
       const target = ctx.mentions[0] || (await ctx.getQuoted())?.author;
       if (!target) return ctx.reply('Reply to someone or tag them: ' + ctx.prefix + 'ban @user');
+      if (ownerGuard.isOwnerNumber(ownerGuard.numberOf(target))) return ctx.reply("I can't block you.");
       db.user(target).banned = true; db.save();
       return ctx.reply(`🚫 @${target.split('@')[0]} can't use the bot now.`);
     },
