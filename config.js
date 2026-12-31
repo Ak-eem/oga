@@ -113,9 +113,10 @@ module.exports = {
     baseUrl: process.env.AI_SEARCH_BASE_URL || 'https://api.groq.com/openai/v1',
   },
 
-  // Web search (optional, free). Lets .tiktokstalk and .tiktokfind find someone
-  // by name the way the TikTok app does, instead of guessing usernames.
-  // Without it the bot still works, but only by guessing. See .env.example.
+  // Web search. Google closed the Custom Search JSON API to new customers and
+  // switched it off for everyone on 2027-01-01, so a new key can no longer be
+  // made to work — see .env.example. Kept because an older key still runs
+  // until then, and because search.js degrades quietly when there is none.
   search: {
     apiKey: process.env.GOOGLE_SEARCH_KEY || '',
     cx: process.env.GOOGLE_SEARCH_CX || '',
