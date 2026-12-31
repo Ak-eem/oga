@@ -46,10 +46,14 @@ async function chat(messages, { which = 'main', maxTokens = 700, temperature = 0
     }
     if (!r.ok) return { text: null, error: `The model answered with HTTP ${r.status}.` };
 
-    const msg = data && data.choices && data.choices[0] && data.choices[0].message;
-    const text = msg && msg.content ? String(msg.content).trim() : '';
-    if (!text) return { text: null, error: 'It thought about it and said nothing. Try asking again.' };
-    return { text, error: null, model: c.model };
+    const choice = (data && data.choices && data.choices[0]) || {};
+    const msg = choice.message || {};
+    const text = msg.content ? String(msg.content).trim() : '';
+    // A tool call is a valid answer: the caller decides what to do with it.
+    if (!text && !(msg.tool_calls || []).length) {
+      return { text: null, error: 'It thought about it and said nothing. Try asking again.' };
+    }
+    return { text, error: null, model: c.model, message: msg, toolCalls: msg.tool_calls || [] };
   } catch (e) {
     return { text: null, error: e.name === 'AbortError' ? 'It took too long to answer.' : `Could not reach it (${e.message}).` };
   } finally {
