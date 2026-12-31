@@ -101,7 +101,7 @@ async function aiHandles(name) {
         max_tokens: 400,
         ...(ai.reasoning ? { reasoning_effort: ai.reasoning } : {}),
         messages: [
-          { role: 'system', content: 'You know TikTok creators worldwide, including Nigerian and African ones. Given a name, reply ONLY with a JSON array of up to 6 likely TikTok usernames (no @, no prose). Most likely first.' },
+          { role: 'system', content: 'You know TikTok creators worldwide, including Nigerian and African ones. Given a name or username, reply ONLY with a JSON array of up to 6 likely TikTok usernames (no @, no prose), most likely first. Include anyone who USED to go by that name before renaming, and their username now: people rename and strangers take the old handle.' },
           { role: 'user', content: String(name).slice(0, 80) },
         ],
       }),
@@ -156,8 +156,8 @@ async function deepHandles(name) {
         max_tokens: 500,
         tools: [{ type: 'browser_search' }],
         messages: [
-          { role: 'system', content: 'Find a TikTok username. Run AT MOST 2 web searches, then answer immediately. Do not verify, double-check or keep searching. Reply with ONLY a JSON array of up to 4 candidate usernames (no @), best first.' },
-          { role: 'user', content: `TikTok username of ${String(name).slice(0, 80)}` },
+          { role: 'system', content: 'Find a TikTok account. Run AT MOST 2 web searches, then answer immediately. Do not verify, double-check or keep searching. The name given may be what someone is called, their username, or a username they have since abandoned — if they renamed, give the username they use NOW. Reply with ONLY a JSON array of up to 4 candidate usernames (no @), best first.' },
+          { role: 'user', content: `Who is on TikTok as "${String(name).slice(0, 80)}", now or formerly?` },
         ],
       }),
     }).then((x) => x.json());
@@ -279,6 +279,34 @@ async function findProfiles(name) {
   return { matches, best, failed };
 }
 
+// --- Being told who someone is ----------------------------------------------
+// Nobody can look up a small creator who renamed: the web has never heard of
+// them, and TikTok hands their old handle to whoever grabs it first. But the
+// person asking usually knows. So they can say so once, and the bot keeps it.
+const ALIAS_KEY = 'tiktokAlias';
+
+const aliases = () => db.setting(ALIAS_KEY) || {};
+const aliasOf = (handle) => aliases()[String(handle || '').toLowerCase().replace(/^@+/, '')] || null;
+
+function setAlias(oldHandle, nowHandle) {
+  const from = String(oldHandle || '').toLowerCase().replace(/^@+/, '');
+  const to = String(nowHandle || '').toLowerCase().replace(/^@+/, '');
+  if (!from || !to || from === to) return false;
+  db.setting(ALIAS_KEY, { ...aliases(), [from]: to });
+  db.save();
+  return true;
+}
+
+function dropAlias(oldHandle) {
+  const from = String(oldHandle || '').toLowerCase().replace(/^@+/, '');
+  const all = aliases();
+  if (!all[from]) return false;
+  delete all[from];
+  db.setting(ALIAS_KEY, all);
+  db.save();
+  return true;
+}
+
 // --- Remembering who we've seen ----------------------------------------------
 // TikTok releases an old username the moment someone changes it, and never
 // forwards it, so a handle alone is no way to find a person again. What we can
@@ -318,5 +346,5 @@ async function findRenamed(handle, currentId = null) {
 
 module.exports = {
   lookupProfile, findProfiles, guessHandles, aiHandles, deepHandles, searchHandles, similarity, rank, MIN_MATCH,
-  remember, recall, findRenamed,
+  remember, recall, findRenamed, aliasOf, setAlias, dropAlias, aliases,
 };

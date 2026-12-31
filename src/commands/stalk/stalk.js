@@ -134,9 +134,27 @@ module.exports = [
   {
     name: 'tiktokstalk', aliases: ['ttstalk', 'tiktokprofile'], category: 'stalk',
     desc: 'TikTok profile picture with stats and bio, then recent videos',
-    usage: 'tiktokstalk <username or name>',
+    usage: 'tiktokstalk <username or name>  ·  tiktokstalk link <old> <now>',
     async run(ctx) {
       const query = String(ctx.body !== undefined ? ctx.body : (ctx.args || []).join(' ')).trim();
+      const words = query.split(/\s+/).filter(Boolean);
+
+      // "tiktokstalk link oldname newname" — teach it where someone went. No
+      // search can find a small creator who renamed, but you know, so say once.
+      if ((words[0] || '').toLowerCase() === 'link') {
+        const [, from, to] = words;
+        if (!from) return ctx.reply(`Tell me where someone went:\n${ctx.prefix}tiktokstalk link <old username> <username now>\n${ctx.prefix}tiktokstalk link <old username> forget`);
+        if ((to || '').toLowerCase() === 'forget') {
+          return ctx.reply(tiktok.dropAlias(from) ? `Forgotten. *@${from}* is just itself again.` : `Nothing stored for *@${from}*.`);
+        }
+        if (!to) return ctx.reply(`And who are they now?\n${ctx.prefix}tiktokstalk link ${from} <username now>`);
+        const r = await tiktok.lookupProfile(String(to).replace(/^@+/, ''));
+        if (r.status === 'notfound') return ctx.reply(`There is no *@${String(to).replace(/^@+/, '')}* on TikTok. Check the spelling.`);
+        tiktok.setAlias(from, String(to).replace(/^@+/, ''));
+        if (r.status === 'ok') tiktok.remember(r.profile);
+        return ctx.reply(`Got it. *@${from}* now means *@${String(to).replace(/^@+/, '')}*${r.status === 'ok' && r.profile.nickname ? ` (${r.profile.nickname})` : ''}.`);
+      }
+
       const candidates = handleCandidates(query);
       if (!candidates.length) return ctx.reply(`Give a TikTok username:\n${ctx.prefix}tiktokstalk khaby.lame`);
       await ctx.react('🔎');
@@ -152,7 +170,20 @@ module.exports = [
         // for certain that a handle doesn't exist.
         const unsure = [];
         const isName = /\s/.test(query); // handles can't contain spaces
-        for (const c of isName ? [] : candidates) {
+
+        // Someone told us where this handle's owner went: believe them over
+        // whoever holds the old name now.
+        const told = isName ? null : candidates.map((c) => [c, tiktok.aliasOf(c)]).find(([, to]) => to);
+        if (told) {
+          const r = await tiktok.lookupProfile(told[1]);
+          if (r.status !== 'notfound') {
+            profile = r.profile;
+            isPrivate = r.status === 'private';
+            formerly = told[0];
+          }
+        }
+
+        for (const c of (isName || profile) ? [] : candidates) {
           try {
             const r = await tiktok.lookupProfile(c);
             if (r.status === 'notfound') continue;
@@ -250,6 +281,21 @@ module.exports = [
         }
         const p = profile;
         tiktok.remember(p);
+
+        // A bare word like "amara" is as likely to be a person's name as a
+        // username. We answered with the account literally called that — but
+        // if it is a tiny unknown account, the user probably meant someone
+        // else, so go and look for who, and say so rather than guess silently.
+        let alsoFound = null;
+        const bareWord = !isName && /^[a-z]{3,}$/i.test(query);
+        const weak = !p.verified && (Number(p.follower_count) || 0) < 10000;
+        if (bareWord && weak && !formerly) {
+          try {
+            const { best } = await tiktok.findProfiles(query);
+            if (best && best.unique_id !== p.unique_id) alsoFound = best;
+          } catch {}
+        }
+
         const card =
           `🕵️ *TikTok — @${p.unique_id}*${p.verified ? ' ✔️' : ''}${viaYtdlp ? ' (via yt-dlp)' : ''}\n` +
           `${p.nickname ? `*${p.nickname}*\n` : ''}` +
@@ -259,7 +305,10 @@ module.exports = [
           `\n❤️ Likes: *${fmtOpt(p.heart_count)}*` +
           `\n🎬 Videos: *${fmtOpt(p.video_count)}*` +
           `${isPrivate ? '\n🔒 Private account' : ''}` +
-          `${p.signature ? `\n\n📝 ${p.signature}` : ''}`;
+          `${p.signature ? `\n\n📝 ${p.signature}` : ''}` +
+          `${alsoFound ? `\n\n🔎 _Meant someone else? There is also_ *@${alsoFound.unique_id}*`
+            + `${alsoFound.nickname ? ` _(${alsoFound.nickname})_` : ''}`
+            + `_, ${fmtOpt(alsoFound.follower_count)} followers._` : ''}`;
 
         let sentCard = false;
         if (p.avatar) {
