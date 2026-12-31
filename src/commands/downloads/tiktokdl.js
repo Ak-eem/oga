@@ -5,9 +5,9 @@
 //  - fetching each file: this line is blocked by TikTok's CDN ("your IP address
 //    is blocked"), so the bytes come through our Cloudflare Worker instead
 //
-// One run at a time per bot, and a big account has to be confirmed first:
-// sending hundreds of files in a row is the surest way to get the number
-// banned, and two runs at once would double the rate.
+// Owner only: this is the one command where a single message can fire off
+// dozens of media sends, which is the surest way to get the number banned.
+// Still one run at a time, and a big account has to be confirmed first.
 const fs = require('fs');
 const { execFile } = require('child_process');
 const config = require('../../../config');
@@ -91,7 +91,7 @@ async function run(ctx, handle, ids, asBubbles) {
 
 module.exports = [
   {
-    name: 'ttdl', aliases: ['tiktokdl', 'ttdownload'], category: 'downloads',
+    name: 'ttdl', aliases: ['tiktokdl', 'ttdownload'], category: 'downloads', ownerOnly: true,
     desc: "Download an account's TikTok videos as files, at full quality (add 'video' for playable bubbles)",
     usage: 'ttdl <username or name> [how many | all] [video]  ·  ttdl confirm  ·  ttdl stop',
     async run(ctx) {
