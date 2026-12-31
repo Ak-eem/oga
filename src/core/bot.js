@@ -8,6 +8,7 @@ const pino = require('pino');
 const baileys = require('@whiskeysockets/baileys');
 const config = require('../../config');
 const db = require('./db');
+const ownerGuard = require('./ownerGuard');
 const queue = require('./queue');
 
 const makeWASocket = baileys.default || baileys.makeWASocket;
@@ -273,6 +274,7 @@ class Bot {
       if (this.me) config.owner = this.me.split('@')[0].split(':')[0];
       console.log(`[${this.id}] ready as ${this.me}`);
       if (this.ghost) this._applyGhost();
+      ownerGuard.guardBot(this).catch(() => {});
       if (this.onReady) this.onReady(this);
     }
 
