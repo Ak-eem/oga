@@ -5,8 +5,9 @@
 //  - fetching each file: this line is blocked by TikTok's CDN ("your IP address
 //    is blocked"), so the bytes come through our Cloudflare Worker instead
 //
-// Owner only, and a big account has to be confirmed first: sending hundreds of
-// files in a row is the surest way to get a WhatsApp number banned.
+// One run at a time per bot, and a big account has to be confirmed first:
+// sending hundreds of files in a row is the surest way to get the number
+// banned, and two runs at once would double the rate.
 const fs = require('fs');
 const { execFile } = require('child_process');
 const config = require('../../../config');
@@ -19,8 +20,8 @@ const CONFIRM_OVER = 20;      // more than this and we ask first
 const TRIES = 3;              // per video, for a connection that drops
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const jobs = new Map();    // botId -> { handle, ids, sent, stop }
-const pending = new Map(); // botId -> { handle, ids }
+const jobs = new Map();    // botId -> { handle, ids, sent, stop, who } — one at a time
+const pending = new Map(); // botId:sender -> { handle, ids } — waiting on a confirm
 
 // Every video id on a profile, newest first. yt-dlp only reads the listing
 // here, which this line is still allowed to do.
@@ -50,7 +51,7 @@ async function fetchVideo(id) {
 
 // Send them one by one, oldest of the batch first, reporting as it goes.
 async function run(ctx, handle, ids) {
-  const job = { handle, ids, sent: 0, stop: false };
+  const job = { handle, ids, sent: 0, stop: false, who: ctx.senderName };
   jobs.set(ctx.bot.id, job);
   await ctx.reply(`⬇️ Downloading *${ids.length}* video${ids.length === 1 ? '' : 's'} from *@${handle}*.\nThey arrive one at a time. Stop any time with ${ctx.prefix}ttdl stop`);
 
@@ -81,15 +82,16 @@ async function run(ctx, handle, ids) {
 
 module.exports = [
   {
-    name: 'ttdl', aliases: ['tiktokdl', 'ttdownload'], category: 'downloads', ownerOnly: true,
+    name: 'ttdl', aliases: ['tiktokdl', 'ttdownload'], category: 'downloads',
     desc: "Download an account's TikTok videos and send them here, best quality",
     usage: 'ttdl <username or name> [how many | all]  ·  ttdl confirm  ·  ttdl stop',
     async run(ctx) {
-      const key = ctx.bot.id;
+      const lock = ctx.bot.id;                       // one download at a time
+      const key = `${ctx.bot.id}:${ctx.sender}`;     // but your confirm is yours
       const first = (ctx.args[0] || '').toLowerCase();
 
       if (first === 'stop' || first === 'cancel') {
-        const job = jobs.get(key);
+        const job = jobs.get(lock);
         pending.delete(key);
         if (!job) return ctx.reply('Nothing is downloading.');
         job.stop = true;
@@ -98,12 +100,16 @@ module.exports = [
 
       if (first === 'confirm') {
         const p = pending.get(key);
-        if (!p) return ctx.reply(`Nothing waiting. Start with ${ctx.prefix}ttdl <username>`);
+        if (!p) return ctx.reply(`Nothing waiting for you. Start with ${ctx.prefix}ttdl <username>`);
         pending.delete(key);
+        if (jobs.has(lock)) return ctx.reply(`Busy with *@${jobs.get(lock).handle}* right now. Try again when it finishes.`);
         return run(ctx, p.handle, p.ids);
       }
 
-      if (jobs.has(key)) return ctx.reply(`Already downloading from *@${jobs.get(key).handle}*. ${ctx.prefix}ttdl stop to end it.`);
+      if (jobs.has(lock)) {
+        const job = jobs.get(lock);
+        return ctx.reply(`Already downloading *@${job.handle}* for ${job.who} (${job.sent}/${job.ids.length}). ${ctx.prefix}ttdl stop to end it.`);
+      }
 
       // Last word may be a count: ".ttdl chioma naledi 50" or "... all".
       const words = String(ctx.body || '').trim().split(/\s+/).filter(Boolean);
