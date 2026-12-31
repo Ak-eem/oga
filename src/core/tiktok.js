@@ -85,7 +85,7 @@ function guessHandles(name) {
 // which plain letter-shuffling never will: "nasty blaq" is not a permutation of
 // @nastyblaq to a regex, but it is obvious to anything that has read the web.
 // Everything it says is treated as a guess and checked against TikTok after.
-const AI_TIMEOUT = 12000;
+const AI_TIMEOUT = 25000;
 
 async function aiHandles(name) {
   const ai = config.ai || {};
@@ -99,6 +99,7 @@ async function aiHandles(name) {
         model: ai.model,
         temperature: 0,
         max_tokens: 400,
+        ...(ai.reasoning ? { reasoning_effort: ai.reasoning } : {}),
         messages: [
           { role: 'system', content: 'You know TikTok creators worldwide, including Nigerian and African ones. Given a name, reply ONLY with a JSON array of up to 6 likely TikTok usernames (no @, no prose). Most likely first.' },
           { role: 'user', content: String(name).slice(0, 80) },
@@ -133,7 +134,7 @@ function deepBudget() {
 }
 
 async function deepHandles(name) {
-  const ai = config.ai || {};
+  const ai = config.aiSearch || {};
   const key = plain(name);
   if (!ai.apiKey || !key) return [];
 

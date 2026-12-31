@@ -87,10 +87,30 @@ module.exports = {
   // built-in static lines. Groq-compatible by default, and free: get a key at
   // https://console.groq.com/keys. Groq retires model names every few months,
   // so if the AI goes quiet, check https://console.groq.com/docs/models.
-  ai: {
+  // Gemini when there is a key for it: free, and it knows more. Groq otherwise.
+  // Both speak the OpenAI shape, so nothing else in the bot needs to care.
+  ai: process.env.GEMINI_API_KEY ? {
+    apiKey: process.env.GEMINI_API_KEY,
+    model: process.env.AI_MODEL || 'gemini-flash-lite-latest',
+    baseUrl: process.env.AI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai',
+    // These models think before answering, and thinking eats the whole reply
+    // budget on a one-line question. 'low' is the least these models accept —
+    // 'none' is refused outright. The lite model answers in ~5s; the full one
+    // took nearly two minutes on the free tier, which no chat command can wait for.
+    reasoning: process.env.AI_REASONING || 'low',
+  } : {
     apiKey: process.env.GROQ_API_KEY || '',
     model: process.env.AI_MODEL || 'openai/gpt-oss-120b',
     baseUrl: process.env.AI_BASE_URL || 'https://api.groq.com/openai/v1',
+  },
+
+  // Searching the web costs money on Gemini (grounding needs billing) but is
+  // free on Groq's gpt-oss models, so the last-resort lookup stays on Groq
+  // whatever the main model is.
+  aiSearch: {
+    apiKey: process.env.GROQ_API_KEY || '',
+    model: process.env.AI_SEARCH_MODEL || 'openai/gpt-oss-120b',
+    baseUrl: process.env.AI_SEARCH_BASE_URL || 'https://api.groq.com/openai/v1',
   },
 
   // Web search (optional, free). Lets .tiktokstalk and .tiktokfind find someone
