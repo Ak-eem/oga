@@ -31,12 +31,23 @@ async function assertPublicUrl(urlStr) {
   if (addrs.some((a) => isPrivateIp(a.address))) throw new Error('blocked url: private/internal address');
 }
 
+// Spreading a caller's headers over ours does NOT override them: a plain
+// object with both 'User-Agent' and 'user-agent' is filled by appending, so
+// the request goes out with "Mozilla/5.0 ..., oga-bot/1.0" — one malformed
+// header that Wikipedia, among others, rate-limits on sight. Headers.set
+// replaces whatever the case, so the caller always wins.
+function headersWith(defaults, extra) {
+  const h = new Headers(defaults);
+  for (const [k, v] of Object.entries(extra || {})) h.set(k, v);
+  return h;
+}
+
 async function getJSON(url, { timeout = 15000, method = 'GET', headers = {}, body = null } = {}) {
   await assertPublicUrl(url);
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeout);
   try {
-    const r = await fetch(url, { method, headers: { 'User-Agent': UA, Accept: 'application/json', ...headers }, body, signal: ctrl.signal });
+    const r = await fetch(url, { method, headers: headersWith({ 'User-Agent': UA, Accept: 'application/json' }, headers), body, signal: ctrl.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return await r.json();
   } finally { clearTimeout(t); }
@@ -47,7 +58,7 @@ async function getBuffer(url, { timeout = 25000, headers = {} } = {}) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeout);
   try {
-    const r = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: ctrl.signal });
+    const r = await fetch(url, { headers: headersWith({ 'User-Agent': UA }, headers), signal: ctrl.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return Buffer.from(await r.arrayBuffer());
   } finally { clearTimeout(t); }
@@ -58,7 +69,7 @@ async function getText(url, { timeout = 15000, headers = {} } = {}) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeout);
   try {
-    const r = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: ctrl.signal });
+    const r = await fetch(url, { headers: headersWith({ 'User-Agent': UA }, headers), signal: ctrl.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return await r.text();
   } finally { clearTimeout(t); }

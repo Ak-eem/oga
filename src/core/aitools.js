@@ -10,22 +10,44 @@ const tiktok = require('./tiktok');
 const UA = { 'user-agent': 'oga-bot/1.0 (WhatsApp assistant)', accept: 'application/json' };
 const wiki = 'https://en.wikipedia.org/w/api.php';
 
+// Wikipedia throttles bursts, and a throttled tool makes the bot hedge instead
+// of answering. So: remember recent lookups, and give a 429 one more go.
+const CACHE_FOR = 10 * 60 * 1000;
+const cache = new Map();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function wikiGet(url) {
+  try {
+    return await web.getJSON(url, { headers: UA, timeout: 15000 });
+  } catch (e) {
+    if (!/429/.test(e.message)) throw e;
+    await sleep(1200);
+    return web.getJSON(url, { headers: UA, timeout: 15000 });
+  }
+}
+
 async function wikipediaSearch(query) {
-  const url = `${wiki}?action=query&format=json&origin=*&list=search&srlimit=4&srsearch=${encodeURIComponent(query)}`;
-  const found = await web.getJSON(url, { headers: UA, timeout: 15000 });
+  const key = String(query).toLowerCase().trim();
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_FOR) return hit.value;
+
+  // No origin=*: that is for browsers, and it buys stricter rate limits.
+  const url = `${wiki}?action=query&format=json&list=search&srlimit=4&srsearch=${encodeURIComponent(query)}`;
+  const found = await wikiGet(url);
   const titles = ((found.query || {}).search || []).map((s) => s.title);
   if (!titles.length) return { found: false, note: 'Wikipedia has no article for that.' };
 
   // Summaries, not just titles: a title alone tells the model nothing.
-  const more = await web.getJSON(
-    `${wiki}?action=query&format=json&origin=*&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(titles.join('|'))}`,
-    { headers: UA, timeout: 15000 },
+  const more = await wikiGet(
+    `${wiki}?action=query&format=json&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(titles.join('|'))}`,
   );
   const pages = Object.values((more.query || {}).pages || {});
-  return {
+  const value = {
     found: true,
     results: pages.map((p) => ({ title: p.title, summary: String(p.extract || '').slice(0, 900) })),
   };
+  cache.set(key, { at: Date.now(), value });
+  return value;
 }
 
 async function readPage(url) {
